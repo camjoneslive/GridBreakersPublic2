@@ -185,3 +185,30 @@ test('time trial countdown, checkpoint progression, and lap completion', () => {
   assert.equal(lap.finished, true);
   assert.equal(lap.lapTimes.length, 2);
 });
+
+test('steering returns smoothly to neutral when released and resists twitching', () => {
+  const car = createVehicleState();
+  // Build moderate speed and turn left
+  for (let i = 0; i < 60; i++) {
+    stepVehiclePhysics(
+      car,
+      { throttle: 1, brake: 0, steer: -1, handbrake: false },
+      1 / 60,
+      false,
+    );
+  }
+  assert.ok(car.steerAngle < -0.15, 'Car should actively steer left');
+  // Release steering
+  for (let i = 0; i < 45; i++) {
+    stepVehiclePhysics(
+      car,
+      { throttle: 1, brake: 0, steer: 0, handbrake: false },
+      1 / 60,
+      false,
+    );
+  }
+  assert.ok(
+    Math.abs(car.steerAngle) < 0.05,
+    `Steering should return smoothly near neutral, got ${car.steerAngle.toFixed(3)}`,
+  );
+});

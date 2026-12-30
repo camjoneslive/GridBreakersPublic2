@@ -25,6 +25,7 @@ import {
   GameState,
   HudSnapshot,
   LapState,
+  TouchControlName,
   VehicleState,
 } from './types';
 import { createVehicleRig, VehicleRig } from './vehicleVisuals';
@@ -80,6 +81,8 @@ export class GameEngine {
   private accumulator = 0;
   private lastSnapshotTime = 0;
   private disposed = false;
+  private resizeObserver: ResizeObserver | null = null;
+  private resizeTimerId: number | null = null;
 
   constructor(
     container: HTMLElement,
@@ -232,6 +235,12 @@ export class GameEngine {
 
     this.input.attach();
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationResize);
+    document.addEventListener('fullscreenchange', this.handleOrientationResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
     this.emitSnapshot(true);
 
     this.lastTime = performance.now();
@@ -248,6 +257,16 @@ export class GameEngine {
     this.scheduleNextFrame(false);
   };
 
+  private handleOrientationResize = (): void => {
+    this.handleResize();
+    if (this.resizeTimerId !== null) window.clearTimeout(this.resizeTimerId);
+    // Mobile browsers often settle visualViewport/innerHeight a beat after rotation
+    this.resizeTimerId = window.setTimeout(() => {
+      this.resizeTimerId = null;
+      this.handleResize();
+    }, 180);
+  };
+
   private handleResize = (): void => {
     if (!this.renderer || !this.camera) return;
     const w = this.container.clientWidth || window.innerWidth;
@@ -255,7 +274,7 @@ export class GameEngine {
     if (w < 10 || h < 10) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w, h, false);
   };
 
   private syncBodyState(): void {
@@ -311,10 +330,26 @@ export class GameEngine {
   }
 
   public setTouchInput(
-    control: 'left' | 'right' | 'throttle' | 'brake' | 'handbrake',
+    control: TouchControlName,
     active: boolean,
   ): void {
     this.input.setTouchControl(control, active);
+  }
+
+  public setTouchPointer(
+    pointerId: number,
+    control: TouchControlName,
+    active: boolean,
+  ): void {
+    this.input.setTouchPointer(pointerId, control, active);
+  }
+
+  public clearTouchInputs(): void {
+    this.input.clearTouch();
+  }
+
+  public forceResize(): void {
+    this.handleOrientationResize();
   }
 
   public updateSettings(partial: Partial<GameSettings>): void {
@@ -508,8 +543,16 @@ export class GameEngine {
   public dispose(): void {
     this.disposed = true;
     this.cancelFrame();
+    if (this.resizeTimerId !== null) {
+      window.clearTimeout(this.resizeTimerId);
+      this.resizeTimerId = null;
+    }
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.input.detach();
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationResize);
+    document.removeEventListener('fullscreenchange', this.handleOrientationResize);
     this.audio.dispose();
     this.vehicleRig?.dispose();
     this.environment?.dispose();

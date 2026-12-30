@@ -8,9 +8,13 @@ import {
 } from '../game/types';
 
 interface PauseModalProps {
+  isFromTitle?: boolean;
   mode: GameMode;
   cameraMode: CameraMode;
   settings: GameSettings;
+  fullscreenSupported: boolean;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onResume: () => void;
   onRestart: () => void;
   onChangeMode: (mode: GameMode) => void;
@@ -20,9 +24,13 @@ interface PauseModalProps {
 }
 
 export const PauseModal: React.FC<PauseModalProps> = ({
+  isFromTitle = false,
   mode,
   cameraMode,
   settings,
+  fullscreenSupported,
+  isFullscreen,
+  onToggleFullscreen,
   onResume,
   onRestart,
   onChangeMode,
@@ -35,12 +43,12 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/62"
       role="dialog"
       aria-modal="true"
-      aria-label="Pause and settings"
+      aria-label={isFromTitle ? 'Settings' : 'Pause and settings'}
     >
-      <div className="w-full max-w-lg rounded-xl border border-white/15 bg-[#0f1620] p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
+      <div className="w-full max-w-lg rounded-xl border border-white/15 bg-[#0f1620] p-5 sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto">
         <div className="flex items-center justify-between gap-4 mb-4">
           <h2 className="font-display font-bold text-3xl text-white tracking-wide">
-            Paused
+            {isFromTitle ? 'Settings' : 'Paused'}
           </h2>
           <div className="flex items-center gap-2">
             <button
@@ -48,15 +56,17 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               onClick={onResume}
               className="px-4 py-2 rounded-lg bg-[#f25c2a] hover:bg-[#ff6e3d] text-white text-sm font-semibold cursor-pointer transition-colors"
             >
-              Resume
+              {isFromTitle ? 'Done' : 'Resume'}
             </button>
-            <button
-              type="button"
-              onClick={onRestart}
-              className="px-3.5 py-2 rounded-lg border border-white/15 hover:bg-white/10 text-slate-100 text-sm font-medium cursor-pointer transition-colors"
-            >
-              Restart
-            </button>
+            {!isFromTitle && (
+              <button
+                type="button"
+                onClick={onRestart}
+                className="px-3.5 py-2 rounded-lg border border-white/15 hover:bg-white/10 text-slate-100 text-sm font-medium cursor-pointer transition-colors"
+              >
+                Restart
+              </button>
+            )}
           </div>
         </div>
 
@@ -202,14 +212,27 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           </div>
 
           {/* Bottom actions */}
-          <div className="flex items-center justify-between pt-3 border-t border-white/10">
-            <button
-              type="button"
-              onClick={onReturnTitle}
-              className="text-xs font-medium text-slate-300 hover:text-white underline underline-offset-4 cursor-pointer"
-            >
-              Return to Title
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
+            <div className="flex items-center gap-4">
+              {!isFromTitle && (
+                <button
+                  type="button"
+                  onClick={onReturnTitle}
+                  className="text-xs font-medium text-slate-300 hover:text-white underline underline-offset-4 cursor-pointer"
+                >
+                  Return to Title
+                </button>
+              )}
+              {fullscreenSupported && (
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  className="text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+                >
+                  {isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => onUpdateSettings({ muted: !settings.muted })}

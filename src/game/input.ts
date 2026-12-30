@@ -1,4 +1,4 @@
-import { InputState } from './types';
+import { InputState, SteeringStyle, TouchControlName } from './types';
 
 export interface InputCallbacks {
   onToggleCamera: () => void;
@@ -9,15 +9,17 @@ export interface InputCallbacks {
   onFirstInteraction: () => void;
 }
 
+/**
+ * Unified keyboard + multi-touch input hub.
+ * Tracks individual pointer IDs per control so releasing one finger never
+ * cancels another simultaneously pressed control, and opposing left/right
+ * inputs resolve deterministically to neutral (0).
+ */
 export class InputController {
   private keys = new Set<string>();
-  private touch = {
-    left: false,
-    right: false,
-    throttle: false,
-    brake: false,
-    handbrake: false,
-  };
+  private activePointers = new Map<number, TouchControlName>();
+  private manualTouch = new Map<TouchControlName, boolean>();
+  private steeringStyle: SteeringStyle = 'buttons';
   private callbacks: InputCallbacks;
   private isTitleActive: () => boolean;
   private attached = false;
@@ -27,6 +29,15 @@ export class InputController {
     this.isTitleActive = isTitleActive;
   }
 
+  public getSteeringStyle(): SteeringStyle {
+    return this.steeringStyle;
+  }
+
+  public setSteeringStyle(style: SteeringStyle): void {
+    this.steeringStyle = style;
+    this.clearTouch();
+  }
+
   public attach(): void {
     if (this.attached) return;
     this.attached = true;
@@ -34,6 +45,7 @@ export class InputController {
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('visibilitychange', this.handleVisibility);
+    window.addEventListener('pointercancel', this.handleGlobalPointerCancel);
   }
 
   public detach(): void {
@@ -43,38 +55,63 @@ export class InputController {
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibility);
+    window.removeEventListener('pointercancel', this.handleGlobalPointerCancel);
     this.clearAll();
+  }
+
+  public clearTouch(): void {
+    this.activePointers.clear();
+    this.manualTouch.clear();
   }
 
   public clearAll(): void {
     this.keys.clear();
-    this.touch.left = false;
-    this.touch.right = false;
-    this.touch.throttle = false;
-    this.touch.brake = false;
-    this.touch.handbrake = false;
+    this.clearTouch();
   }
 
-  public setTouchControl(
-    control: 'left' | 'right' | 'throttle' | 'brake' | 'handbrake',
+  public setTouchPointer(
+    pointerId: number,
+    control: TouchControlName,
     active: boolean,
   ): void {
+    if (active) {
+      this.callbacks.onFirstInteraction();
+      this.activePointers.set(pointerId, control);
+    } else {
+      // Only remove if this pointer actually owned a control
+      if (this.activePointers.has(pointerId)) {
+        this.activePointers.delete(pointerId);
+      }
+    }
+  }
+
+  public setTouchControl(control: TouchControlName, active: boolean): void {
     if (active) this.callbacks.onFirstInteraction();
-    this.touch[control] = active;
+    this.manualTouch.set(control, active);
+  }
+
+  public isTouchControlActive(control: TouchControlName): boolean {
+    if (this.manualTouch.get(control)) return true;
+    for (const active of this.activePointers.values()) {
+      if (active === control) return true;
+    }
+    return false;
   }
 
   public getInputState(): InputState {
     const k = this.keys;
     const throttle =
-      k.has('KeyW') || k.has('ArrowUp') || this.touch.throttle ? 1 : 0;
+      k.has('KeyW') || k.has('ArrowUp') || this.isTouchControlActive('throttle') ? 1 : 0;
     const brake =
-      k.has('KeyS') || k.has('ArrowDown') || this.touch.brake ? 1 : 0;
+      k.has('KeyS') || k.has('ArrowDown') || this.isTouchControlActive('brake') ? 1 : 0;
     const left =
-      k.has('KeyA') || k.has('ArrowLeft') || this.touch.left ? 1 : 0;
+      k.has('KeyA') || k.has('ArrowLeft') || this.isTouchControlActive('left') ? 1 : 0;
     const right =
-      k.has('KeyD') || k.has('ArrowRight') || this.touch.right ? 1 : 0;
-    const handbrake = k.has('Space') || this.touch.handbrake;
+      k.has('KeyD') || k.has('ArrowRight') || this.isTouchControlActive('right') ? 1 : 0;
+    const handbrake =
+      k.has('Space') || this.isTouchControlActive('handbrake');
 
+    // Opposing simultaneous left+right inputs cancel cleanly to neutral (0)
     return {
       throttle,
       brake,
@@ -83,11 +120,14 @@ export class InputController {
     };
   }
 
+  private handleGlobalPointerCancel = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+  };
+
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.callbacks.onFirstInteraction();
     const code = e.code;
 
-    // Prevent browser scrolling on driving keys
     if (
       code === 'ArrowUp' ||
       code === 'ArrowDown' ||

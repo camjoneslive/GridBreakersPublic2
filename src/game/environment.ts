@@ -158,8 +158,8 @@ export function createEnvironment(
   // Sun direction matching the directional key light (golden late-afternoon California/Alpine sunlight)
   const sunDirection = new THREE.Vector3(0.55, 0.44, 0.70).normalize();
 
-  // 1. Dynamic Atmospheric Sky Dome Shader (zero external assets)
-  const skyGeo = trackGeo(new THREE.SphereGeometry(580, 28, 16));
+  // 1. Dynamic Atmospheric Sky Dome Shader with lightweight procedural clouds (zero extra draw calls)
+  const skyGeo = trackGeo(new THREE.SphereGeometry(580, 32, 18));
   const skyMat = trackMat(
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -167,10 +167,10 @@ export function createEnvironment(
       fog: false,
       uniforms: {
         uSunDir: { value: sunDirection.clone() },
-        uTopColor: { value: new THREE.Color(0x2865a8) },
-        uMidColor: { value: new THREE.Color(0x7cb6e0) },
-        uHorizonColor: { value: new THREE.Color(0xe6d6c3) },
-        uSunColor: { value: new THREE.Color(0xfff1cc) },
+        uTopColor: { value: new THREE.Color(0x1f5ea8) },
+        uMidColor: { value: new THREE.Color(0x6db0e4) },
+        uHorizonColor: { value: new THREE.Color(0xedd6bc) },
+        uSunColor: { value: new THREE.Color(0xfff0c4) },
       },
       vertexShader: `
         varying vec3 vWorldDir;
@@ -186,13 +186,31 @@ export function createEnvironment(
         uniform vec3 uHorizonColor;
         uniform vec3 uSunColor;
         varying vec3 vWorldDir;
+
+        float cloudBand(vec2 p) {
+          float n = sin(p.x * 2.1 + sin(p.y * 1.4)) * 0.5 + 0.5;
+          float n2 = sin(p.x * 4.7 - p.y * 3.1) * 0.5 + 0.5;
+          return smoothstep(0.56, 0.88, n * 0.65 + n2 * 0.35);
+        }
+
         void main() {
-          float h = clamp(vWorldDir.y, 0.0, 1.0);
+          vec3 d = normalize(vWorldDir);
+          float h = clamp(d.y, 0.0, 1.0);
           vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.24, h));
-          col = mix(col, uTopColor, smoothstep(0.18, 0.85, h));
-          float sunDot = max(dot(normalize(vWorldDir), uSunDir), 0.0);
-          col += uSunColor * pow(sunDot, 220.0) * 1.15;
-          col += uSunColor * pow(sunDot, 16.0) * 0.22;
+          col = mix(col, uTopColor, smoothstep(0.20, 0.86, h));
+
+          // Soft sunlit horizon clouds
+          if (d.y > 0.04) {
+            vec2 skyUv = d.xz / (d.y + 0.22);
+            float c = cloudBand(skyUv * 1.35 + vec2(0.8, -0.4));
+            float fade = smoothstep(0.04, 0.18, d.y) * smoothstep(0.85, 0.26, d.y);
+            vec3 cloudCol = mix(vec3(0.96, 0.94, 0.92), uSunColor, 0.22);
+            col = mix(col, cloudCol, c * fade * 0.42);
+          }
+
+          float sunDot = max(dot(d, uSunDir), 0.0);
+          col += uSunColor * pow(sunDot, 240.0) * 1.25;
+          col += uSunColor * pow(sunDot, 14.0) * 0.26;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -210,10 +228,10 @@ export function createEnvironment(
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
-  const cMeadow = new THREE.Color(0x527438);
-  const cHill = new THREE.Color(0x4a6332);
-  const cRock = new THREE.Color(0x6b6357);
-  const cPeak = new THREE.Color(0x988e81);
+  const cMeadow = new THREE.Color(0x4c7333);
+  const cHill = new THREE.Color(0x566b38);
+  const cRock = new THREE.Color(0x7d6d59);
+  const cPeak = new THREE.Color(0xa69888);
 
   for (let i = 0; i < posAttr.count; i++) {
     const vx = posAttr.getX(i);
@@ -620,6 +638,77 @@ export function createEnvironment(
     group.add(gate);
   }
 
+  // 7b. Trackside Corner Chevron Boards & Paddock Pennant Flags for visual depth & turn readability
+  const chevronPts = TRACK.points.filter((_, i) => i % 10 === 0 && Math.abs(_.curvature) > 0.015);
+  if (chevronPts.length > 0) {
+    const signGeo = trackGeo(new THREE.BoxGeometry(0.18, 1.15, 1.55));
+    const signMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf5b041, roughness: 0.42, metalness: 0.08 }),
+    );
+    const chevronInst = new THREE.InstancedMesh(signGeo, signMat, chevronPts.length);
+    chevronPts.forEach((p, idx) => {
+      const signSide = p.curvature > 0 ? -1 : 1; // outside of corner
+      const ox = p.x + p.nx * signSide * (ROAD_HALF_WIDTH + CURB_WIDTH + 2.8);
+      const oz = p.z + p.nz * signSide * (ROAD_HALF_WIDTH + CURB_WIDTH + 2.8);
+      _dummy.position.set(ox, 1.25, oz);
+      _dummy.rotation.set(0, -Math.atan2(p.tz, p.tx) + Math.PI * 0.5, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      chevronInst.setMatrixAt(idx, _dummy.matrix);
+    });
+    chevronInst.instanceMatrix.needsUpdate = true;
+    chevronInst.computeBoundingSphere();
+    group.add(chevronInst);
+  }
+
+  // Subtle dark rubber braking-zone decals approaching Turn 1 & on Drift Plaza ring
+  const skidDecalMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x0b0e12,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+    }),
+  );
+  const brakeTrackGeo = trackGeo(new THREE.PlaneGeometry(24, 0.52));
+  brakeTrackGeo.rotateX(-Math.PI / 2);
+  for (const laneZ of [-2.4, -0.8, 0.8, 2.4]) {
+    const mark = new THREE.Mesh(brakeTrackGeo, skidDecalMat);
+    mark.position.set(82, 0.056, laneZ);
+    group.add(mark);
+  }
+  const driftRingMark = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(11.4, 13.0, 44)),
+    skidDecalMat,
+  );
+  driftRingMark.rotation.x = -Math.PI / 2;
+  driftRingMark.position.set(PLAZA_BOUNDS.centerX - 12, 0.052, PLAZA_BOUNDS.centerZ);
+  group.add(driftRingMark);
+
+  // Colorful racing pennant flags along grandstand flank
+  const poleGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 7.6, 6));
+  const flagGeo = trackGeo(new THREE.BoxGeometry(0.1, 2.2, 1.15));
+  const flagColors = [0xf25c2a, 0xf5b041, 0x2a7ec9, 0xe8edf4];
+  for (let f = 0; f < 6; f++) {
+    const fx = -10 + f * 12;
+    const fz = -15.6;
+    const pole = new THREE.Mesh(poleGeo, steelMat);
+    pole.position.set(fx, 3.8, fz);
+    group.add(pole);
+    const flagMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: flagColors[f % flagColors.length],
+        roughness: 0.55,
+      }),
+    );
+    const flag = new THREE.Mesh(flagGeo, flagMat);
+    flag.position.set(fx, 6.4, fz + 0.58);
+    flag.rotation.y = 0.28;
+    group.add(flag);
+  }
+
   // 8. Instanced Trackside Guardrails & Red/White Tire Barrier Walls
   const railSegs = TRACK.barriers.filter((b) => b.kind === 'guardrail');
   const tireSegs = TRACK.barriers.filter((b) => b.kind === 'tirewall');
@@ -718,9 +807,16 @@ export function createEnvironment(
     trunks.setMatrixAt(idx, _dummy.matrix);
     crownsA.setMatrixAt(idx, _dummy.matrix);
     crownsB.setMatrixAt(idx, _dummy.matrix);
-    const shade = 0.78 + rand() * 0.34;
-    crownsA.setColorAt(idx, _color.setRGB(0.10 * shade, 0.24 * shade, 0.11 * shade));
-    crownsB.setColorAt(idx, _color.setRGB(0.14 * shade, 0.31 * shade, 0.13 * shade));
+    const shade = 0.72 + rand() * 0.42;
+    const warmPick = rand();
+    if (warmPick > 0.72) {
+      // Sunlit golden-olive Mediterranean cypress tint
+      crownsA.setColorAt(idx, _color.setRGB(0.18 * shade, 0.29 * shade, 0.11 * shade));
+      crownsB.setColorAt(idx, _color.setRGB(0.24 * shade, 0.36 * shade, 0.13 * shade));
+    } else {
+      crownsA.setColorAt(idx, _color.setRGB(0.09 * shade, 0.23 * shade, 0.10 * shade));
+      crownsB.setColorAt(idx, _color.setRGB(0.13 * shade, 0.30 * shade, 0.13 * shade));
+    }
   });
   for (const m of [trunks, crownsA, crownsB]) {
     m.instanceMatrix.needsUpdate = true;

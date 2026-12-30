@@ -235,12 +235,24 @@ export function createVehicleRig(
   diffuser.position.set(-2.12, 0.30, 0);
   chassis.add(diffuser);
 
+  const exhaustGlowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff9a44,
+      transparent: true,
+      opacity: 0.0,
+    }),
+  );
   const exhaustGeo = trackGeo(new THREE.CylinderGeometry(0.068, 0.075, 0.24, 12));
   exhaustGeo.rotateZ(Math.PI / 2);
+  const glowGeo = trackGeo(new THREE.CircleGeometry(0.056, 10));
+  glowGeo.rotateY(-Math.PI / 2);
   for (const zOff of [-0.46, -0.30, 0.30, 0.46]) {
     const tip = new THREE.Mesh(exhaustGeo, chromeMat);
     tip.position.set(-2.26, 0.30, zOff);
     chassis.add(tip);
+    const glow = new THREE.Mesh(glowGeo, exhaustGlowMat);
+    glow.position.set(-2.385, 0.30, zOff);
+    chassis.add(glow);
   }
 
   // Front grille air intake recess
@@ -530,9 +542,13 @@ export function createVehicleRig(
     // Steering wheel rotates in cockpit proportionally
     steeringWheel.rotation.x = state.steerAngle * 2.15;
 
-    // Functional brake & reverse lights
-    brakeLightMat.emissiveIntensity = state.isBraking ? 3.8 : 0.65;
-    reverseLightMat.emissiveIntensity = state.isReversing ? 2.6 : 0.0;
+    // Functional brake, reverse, and high-RPM exhaust glow feedback
+    brakeLightMat.emissiveIntensity = state.isBraking ? 4.4 : 0.72;
+    reverseLightMat.emissiveIntensity = state.isReversing ? 2.8 : 0.0;
+    const highRpmBoost = state.throttleApplied > 0.65 && state.rpm > 6500
+      ? Math.min(0.85, (state.rpm - 6500) / 1400)
+      : 0;
+    exhaustGlowMat.opacity = highRpmBoost;
   };
 
   return {

@@ -22,6 +22,7 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background-color: var(--gb-bg);
   color: var(--gb-ink);
@@ -44,12 +45,44 @@ body,
 }
 
 .hud-text-shadow {
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65), 0 1px 2px rgba(0, 0, 0, 0.85);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7), 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.safe-hud-pad {
+  padding-top: max(0.65rem, env(safe-area-inset-top));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+}
+
+.safe-touch-pad {
+  padding-right: max(0.9rem, env(safe-area-inset-right));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  padding-left: max(0.9rem, env(safe-area-inset-left));
 }
 
 .touch-btn {
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  transition: transform 80ms ease-out, background-color 80ms ease-out, border-color 80ms ease-out;
+}
+
+.touch-btn[data-active="true"] {
+  transform: scale(0.94);
+  background-color: rgba(242, 92, 42, 0.92);
+  border-color: rgba(255, 255, 255, 0.78);
+}
+
+.touch-btn-brake[data-active="true"] {
+  background-color: rgba(220, 38, 38, 0.92);
+  border-color: rgba(255, 255, 255, 0.78);
+}
+
+.touch-btn-hb[data-active="true"] {
+  background-color: rgba(245, 176, 65, 0.92);
+  border-color: rgba(255, 255, 255, 0.82);
+  color: #0c1218;
 }
 
 input[type="range"].gb-slider {

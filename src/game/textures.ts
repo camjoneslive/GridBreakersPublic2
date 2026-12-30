@@ -59,49 +59,49 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   // 1. Asphalt albedo + bump (across width U: [0..1], along road V: repeats)
   const [aCanvas, aCtx] = makeCanvas(512, 512);
   const [abCanvas, abCtx] = makeCanvas(512, 512);
-  aCtx.fillStyle = '#333840';
+  aCtx.fillStyle = '#2d333c';
   aCtx.fillRect(0, 0, 512, 512);
   abCtx.fillStyle = '#808080';
   abCtx.fillRect(0, 0, 512, 512);
 
-  // Subtle worn racing line darker bands
+  // Darker worn rubber racing grooves + clean shoulder contrast
   const lineGrad = aCtx.createLinearGradient(0, 0, 512, 0);
-  lineGrad.addColorStop(0.0, 'rgba(30,34,40,0.45)');
-  lineGrad.addColorStop(0.16, 'rgba(20,23,28,0.0)');
-  lineGrad.addColorStop(0.32, 'rgba(18,20,24,0.28)');
-  lineGrad.addColorStop(0.5, 'rgba(28,32,38,0.04)');
-  lineGrad.addColorStop(0.68, 'rgba(18,20,24,0.28)');
-  lineGrad.addColorStop(0.84, 'rgba(20,23,28,0.0)');
-  lineGrad.addColorStop(1.0, 'rgba(30,34,40,0.45)');
+  lineGrad.addColorStop(0.0, 'rgba(20,24,30,0.55)');
+  lineGrad.addColorStop(0.14, 'rgba(24,28,34,0.0)');
+  lineGrad.addColorStop(0.30, 'rgba(12,14,18,0.38)');
+  lineGrad.addColorStop(0.5, 'rgba(32,36,42,0.06)');
+  lineGrad.addColorStop(0.70, 'rgba(12,14,18,0.38)');
+  lineGrad.addColorStop(0.86, 'rgba(24,28,34,0.0)');
+  lineGrad.addColorStop(1.0, 'rgba(20,24,30,0.55)');
   aCtx.fillStyle = lineGrad;
   aCtx.fillRect(0, 0, 512, 512);
 
   // Aggregate mineral speckle
-  for (let i = 0; i < 16000; i++) {
+  for (let i = 0; i < 18000; i++) {
     const x = rand() * 512;
     const y = rand() * 512;
-    const v = 40 + Math.floor(rand() * 38);
-    const sz = rand() < 0.7 ? 1.4 : 2.6;
-    aCtx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.38)`;
+    const v = 36 + Math.floor(rand() * 44);
+    const sz = rand() < 0.72 ? 1.4 : 2.6;
+    aCtx.fillStyle = `rgba(${v},${v + 2},${v + 6},0.42)`;
     aCtx.fillRect(x, y, sz, sz);
-    const bv = 90 + Math.floor(rand() * 85);
-    abCtx.fillStyle = `rgba(${bv},${bv},${bv},0.45)`;
+    const bv = 86 + Math.floor(rand() * 94);
+    abCtx.fillStyle = `rgba(${bv},${bv},${bv},0.46)`;
     abCtx.fillRect(x, y, sz, sz);
   }
-  // Subtle longitudinal brushing
-  for (let i = 0; i < 90; i++) {
+  // Subtle longitudinal tire streak brushing
+  for (let i = 0; i < 110; i++) {
     const x = rand() * 512;
-    aCtx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.05)';
+    aCtx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.065)';
     aCtx.fillRect(x, 0, 2 + rand() * 5, 512);
   }
   // Crisp white track boundary lines
-  aCtx.fillStyle = 'rgba(244, 246, 248, 0.92)';
-  aCtx.fillRect(14, 0, 12, 512);
-  aCtx.fillRect(486, 0, 12, 512);
-  // Subtle dashed centerline for visual speed sensation
-  aCtx.fillStyle = 'rgba(235, 238, 242, 0.4)';
+  aCtx.fillStyle = 'rgba(248, 250, 252, 0.96)';
+  aCtx.fillRect(14, 0, 14, 512);
+  aCtx.fillRect(484, 0, 14, 512);
+  // Subtle amber-white dashed centerline for speed cue
+  aCtx.fillStyle = 'rgba(242, 245, 248, 0.46)';
   for (let y = 16; y < 512; y += 128) {
-    aCtx.fillRect(253, y, 6, 54);
+    aCtx.fillRect(252, y, 8, 56);
   }
 
   const asphaltMap = finalizeTexture(aCanvas, true, aniso, 1, 1);
@@ -109,10 +109,14 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
 
   // 2. Red & White Racing Curb
   const [cCanvas, cCtx] = makeCanvas(256, 256);
-  cCtx.fillStyle = '#f2f3f5';
+  cCtx.fillStyle = '#f6f7f9';
   cCtx.fillRect(0, 0, 256, 256);
-  cCtx.fillStyle = '#d93728';
+  cCtx.fillStyle = '#e03120';
   cCtx.fillRect(0, 0, 256, 128);
+  // Light bevel edge between segments
+  cCtx.fillStyle = 'rgba(0,0,0,0.16)';
+  cCtx.fillRect(0, 124, 256, 6);
+  cCtx.fillRect(0, 250, 256, 6);
   // Concrete wear
   for (let i = 0; i < 1800; i++) {
     const x = rand() * 256;
@@ -121,7 +125,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     cCtx.fillRect(x, y, 3, 2);
   }
   // Dark outer edge line
-  cCtx.fillStyle = 'rgba(0,0,0,0.22)';
+  cCtx.fillStyle = 'rgba(0,0,0,0.28)';
   cCtx.fillRect(0, 0, 18, 256);
   const curbMap = finalizeTexture(cCanvas, true, aniso, 1, 1);
 

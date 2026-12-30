@@ -56,6 +56,10 @@ export interface GraphicsProfile {
   rockDensity: number;
 }
 
+export type SteeringStyle = 'buttons';
+
+export type TouchControlName = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake';
+
 export interface InputState {
   throttle: number; // 0..1
   brake: number; // 0..1
