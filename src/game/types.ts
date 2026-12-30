@@ -1,5 +1,9 @@
+import type { EngineInduction } from './vehicleConfig';
+import type { PerfStats } from './perfGovernor';
+
 export enum GameState {
   Title = 'title',
+  Garage = 'garage',
   Playing = 'playing',
   Paused = 'paused',
   Finished = 'finished',
@@ -8,6 +12,8 @@ export enum GameState {
 export enum GameMode {
   FreeDrive = 'freedrive',
   TimeTrial = 'timetrial',
+  Shift = 'shift',
+  Stunt = 'stunt',
 }
 
 export enum CameraMode {
@@ -33,15 +39,26 @@ export enum SurfaceType {
   Curb = 'curb',
   Grass = 'grass',
   Gravel = 'gravel',
+  Sand = 'sand',
+  Mud = 'mud',
+  Snow = 'snow',
+  Ice = 'ice',
+  Plastic = 'plastic',
 }
+
+export type SteeringStyle = 'slider' | 'buttons';
+
+export type TouchControlName = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake';
 
 export interface GameSettings {
   graphicsPreset: GraphicsPreset;
   cameraDistance: number; // 0.8 to 1.5 multiplier
   cameraSensitivity: number; // 0.5 to 1.5 multiplier
   touchControls: TouchControlsMode;
-  steeringStyle: SteeringStyle;
+  steeringStyle: SteeringStyle; // 'slider' = dual-thumb analog, 'buttons' = classic digital fallback
   steeringDeadZone: number; // 0.00 to 0.12
+  adaptivePerformance: boolean;
+  showPerfOverlay: boolean;
   muted: boolean;
 }
 
@@ -64,10 +81,6 @@ export interface GraphicsProfile {
   wetRippleQuality: number; // 0 = off/minimal, 1 = standard, 2 = rich
   dynamicStreetLights: number; // pooled moving PointLights near car
 }
-
-export type SteeringStyle = 'slider' | 'buttons';
-
-export type TouchControlName = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake';
 
 export interface InputState {
   throttle: number; // 0..1
@@ -116,20 +129,25 @@ export interface VehicleState {
   y: number;
   vx: number;
   vz: number;
+  vy: number; // vertical speed for Stunt jumps/ramps
   heading: number; // radians; 0 = +X, +PI/2 = +Z (clockwise seen from above)
+  visualPitch: number; // radians for ramps/loops/airtime
+  visualRoll: number; // radians for barrel rolls/banked turns
   angularVel: number;
   speed: number; // signed forward speed (m/s)
-  speedAbs: number; // magnitude of ground velocity (m/s)
+  speedAbs: number; // magnitude of velocity (m/s)
   lateralSpeed: number; // sideways velocity in local frame (m/s)
   steerAngle: number; // front wheel steer angle (radians)
   wheelSpin: number; // cumulative wheel rotation (radians)
   gear: number; // -1 = R, 0 = N, 1..6
   rpm: number; // 900..8200
+  boostBar: number; // 0..1.35 bar for turbo/supercharger
   throttleApplied: number; // smoothed 0..1
   brakeApplied: number; // smoothed 0..1
   isBraking: boolean;
   isReversing: boolean;
   isDrifting: boolean;
+  isAirborne: boolean;
   slipRatio: number; // 0..1 tire smoke intensity driver
   surface: SurfaceType;
   pitch: number; // suspension pitch (rad, +nose up)
@@ -145,6 +163,8 @@ export interface VehicleState {
   prevX: number;
   prevZ: number;
   zone: 'circuit' | 'plaza' | 'offtrack';
+  rideHeightOffset: number; // SHIFT terrain suspension lift (m)
+  terrainVisualBlend: number; // 0 = street/aero, 1 = rugged off-road setup
 }
 
 export interface LapState {
@@ -166,6 +186,36 @@ export interface LapState {
   lastLapTime: number | null;
 }
 
+export interface ShiftSnapshot {
+  regionName: string;
+  regionId: string;
+  nextRegionName: string;
+  distanceToNext: number;
+  journeyProgress: number; // 0..1
+  warningActive: boolean;
+  surfaceLabel: string;
+  tireSetup: string;
+}
+
+export interface StuntSnapshot {
+  worldName: string;
+  score: number;
+  bestScore: number;
+  combo: number;
+  airtimeSec: number;
+  activeLabel: string;
+  loopsCompleted: number;
+  boostActive: boolean;
+}
+
+export interface CinematicSnapshot {
+  active: boolean;
+  label: string;
+  phaseText: string;
+  progress: number;
+  skippable: boolean;
+}
+
 export interface HudSnapshot {
   gameState: GameState;
   mode: GameMode;
@@ -173,6 +223,9 @@ export interface HudSnapshot {
   speedKmh: number;
   gearLabel: string;
   rpmRatio: number;
+  boostBar: number;
+  maxBoostBar: number;
+  induction: EngineInduction;
   surface: SurfaceType;
   zone: 'circuit' | 'plaza' | 'offtrack';
   isDrifting: boolean;
@@ -194,4 +247,8 @@ export interface HudSnapshot {
   carX: number;
   carZ: number;
   carHeading: number;
+  shift: ShiftSnapshot | null;
+  stunt: StuntSnapshot | null;
+  cinematic: CinematicSnapshot | null;
+  perf: PerfStats | null;
 }

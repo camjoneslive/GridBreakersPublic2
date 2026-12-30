@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
+import { GarageModal } from './components/GarageModal';
 import { Hud } from './components/Hud';
 import { PauseModal } from './components/PauseModal';
 import { ResultsModal } from './components/ResultsModal';
@@ -15,6 +16,7 @@ import {
   tryLockLandscape,
 } from './game/display';
 import { GameEngine } from './game/engine';
+import { GarageCameraPreset } from './game/garageViewer';
 import { detectTouchDevice, loadBestLap, loadSettings } from './game/settings';
 import {
   CameraMode,
@@ -25,6 +27,7 @@ import {
   SurfaceType,
   TouchControlsMode,
 } from './game/types';
+import { loadVehicleConfig, VehicleConfig } from './game/vehicleConfig';
 
 function readInitialQueryParams(): { autostart: boolean; mode: GameMode } {
   if (typeof window === 'undefined') {
@@ -36,11 +39,15 @@ function readInitialQueryParams(): { autostart: boolean; mode: GameMode } {
   const mode =
     modeParam === 'freedrive'
       ? GameMode.FreeDrive
-      : modeParam === 'timetrial'
-        ? GameMode.TimeTrial
-        : autostart
-          ? GameMode.FreeDrive
-          : GameMode.TimeTrial;
+      : modeParam === 'shift'
+        ? GameMode.Shift
+        : modeParam === 'stunt'
+          ? GameMode.Stunt
+          : modeParam === 'timetrial'
+            ? GameMode.TimeTrial
+            : autostart
+              ? GameMode.FreeDrive
+              : GameMode.TimeTrial;
   return { autostart, mode };
 }
 
@@ -49,6 +56,8 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
   const [webglError, setWebglError] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [vehicleConfig, setVehicleConfig] = useState<VehicleConfig>(() => loadVehicleConfig());
+  const [garagePreset, setGaragePreset] = useState<GarageCameraPreset>('hero');
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [isPortrait, setIsPortrait] = useState(false);
   const [fullscreenSupported, setFullscreenSupported] = useState(false);
@@ -67,6 +76,9 @@ export default function App() {
     speedKmh: 0,
     gearLabel: '1',
     rpmRatio: 0,
+    boostBar: 0,
+    maxBoostBar: 0,
+    induction: loadVehicleConfig().induction,
     surface: SurfaceType.Asphalt,
     zone: 'circuit',
     isDrifting: false,
@@ -88,6 +100,10 @@ export default function App() {
     carX: -4,
     carZ: 0,
     carHeading: 0,
+    shift: null,
+    stunt: null,
+    cinematic: null,
+    perf: null,
   }));
 
   useEffect(() => {
@@ -145,31 +161,52 @@ export default function App() {
     engineRef.current?.updateSettings(partial);
   }, []);
 
-  const handleStartFromTitle = useCallback(async () => {
-    if (launching) return;
-    setTitleSettingsOpen(false);
-    const shouldTryLandscape = isTouchDevice || isPortraitViewport();
-    if (!shouldTryLandscape) {
-      engineRef.current?.startGame(snap.mode);
-      return;
-    }
+  const handleUpdateVehicleConfig = useCallback((partial: Partial<VehicleConfig>) => {
+    setVehicleConfig((prev) => {
+      const next = { ...prev, ...partial };
+      return next;
+    });
+    engineRef.current?.setVehicleConfig(partial);
+  }, []);
 
-    setLaunching(true);
-    try {
-      const result = await launchLandscapeFullscreen(true);
-      setIsFullscreen(result.fullscreenEntered || isFullscreenActive());
-      engineRef.current?.forceResize();
-      if (result.needsManualRotate) {
-        setRotateHint('ROTATE YOUR DEVICE TO LANDSCAPE');
-        setRotateBannerDismissed(false);
-      } else {
-        setRotateHint(null);
+  const handleOpenGarage = useCallback(() => {
+    setTitleSettingsOpen(false);
+    setGaragePreset('hero');
+    engineRef.current?.openGarage();
+  }, []);
+
+  const handleSelectGaragePreset = useCallback((preset: GarageCameraPreset) => {
+    setGaragePreset(preset === 'reset' ? 'hero' : preset);
+    engineRef.current?.setGaragePreset(preset);
+  }, []);
+
+  const handleStartMode = useCallback(
+    async (targetMode: GameMode) => {
+      if (launching) return;
+      setTitleSettingsOpen(false);
+      const shouldTryLandscape = isTouchDevice || isPortraitViewport();
+      if (!shouldTryLandscape) {
+        engineRef.current?.startGame(targetMode);
+        return;
       }
-    } finally {
-      setLaunching(false);
-      engineRef.current?.startGame(snap.mode);
-    }
-  }, [isTouchDevice, launching, snap.mode]);
+      setLaunching(true);
+      try {
+        const result = await launchLandscapeFullscreen(true);
+        setIsFullscreen(result.fullscreenEntered || isFullscreenActive());
+        engineRef.current?.forceResize();
+        if (result.needsManualRotate) {
+          setRotateHint('ROTATE YOUR DEVICE TO LANDSCAPE');
+          setRotateBannerDismissed(false);
+        } else {
+          setRotateHint(null);
+        }
+      } finally {
+        setLaunching(false);
+        engineRef.current?.startGame(targetMode);
+      }
+    },
+    [isTouchDevice, launching],
+  );
 
   const handleToggleFullscreen = useCallback(async () => {
     if (isFullscreenActive()) {
@@ -177,9 +214,7 @@ export default function App() {
       setIsFullscreen(false);
     } else {
       const entered = await requestFullscreenSafe();
-      if (entered) {
-        await tryLockLandscape();
-      }
+      if (entered) await tryLockLandscape();
       setIsFullscreen(isFullscreenActive());
     }
     engineRef.current?.forceResize();
@@ -209,6 +244,13 @@ export default function App() {
   const handleAnalogSteer = useCallback(
     (pointerId: number, rawValue: number, active: boolean) => {
       engineRef.current?.setAnalogSteer(pointerId, rawValue, active);
+    },
+    [],
+  );
+
+  const handleAnalogPedal = useCallback(
+    (pointerId: number, rawValue: number, active: boolean) => {
+      engineRef.current?.setAnalogPedal(pointerId, rawValue, active);
     },
     [],
   );
@@ -258,7 +300,9 @@ export default function App() {
                 launching={launching}
                 rotateHint={rotateHint}
                 onSelectMode={(m) => engineRef.current?.setMode(m)}
-                onStart={handleStartFromTitle}
+                onStart={() => handleStartMode(snap.mode)}
+                onStartMode={handleStartMode}
+                onOpenGarage={handleOpenGarage}
                 onOpenSettings={() => setTitleSettingsOpen(true)}
               />
               {titleSettingsOpen && (
@@ -275,10 +319,22 @@ export default function App() {
                   onChangeMode={(m) => engineRef.current?.setMode(m)}
                   onChangeCamera={(c) => engineRef.current?.setCameraMode(c)}
                   onUpdateSettings={handleUpdateSettings}
+                  onOpenGarage={handleOpenGarage}
                   onReturnTitle={handleReturnTitle}
                 />
               )}
             </>
+          )}
+
+          {snap.gameState === GameState.Garage && (
+            <GarageModal
+              config={vehicleConfig}
+              activePreset={garagePreset}
+              onSelectPreset={handleSelectGaragePreset}
+              onUpdateConfig={handleUpdateVehicleConfig}
+              onClose={() => engineRef.current?.closeGarage()}
+              onDrive={handleStartMode}
+            />
           )}
 
           {snap.gameState === GameState.Playing && (
@@ -297,9 +353,9 @@ export default function App() {
                   engineRef.current?.clearTouchInputs();
                   engineRef.current?.setGameState(GameState.Paused);
                 }}
+                onSkipCinematic={() => engineRef.current?.skipCinematic()}
               />
 
-              {/* Non-blocking manual fallback notice when device stays in portrait */}
               {showRotateBanner && (
                 <div
                   className="fixed inset-x-3 top-28 z-25 flex items-center justify-between gap-3 rounded-lg border border-amber-300/50 bg-[#1a1409]/92 px-3.5 py-2.5 text-amber-100 shadow-lg"
@@ -323,6 +379,7 @@ export default function App() {
                 <TouchControls
                   steeringStyle={settings.steeringStyle}
                   onAnalogSteer={handleAnalogSteer}
+                  onAnalogPedal={handleAnalogPedal}
                   onPointerControl={handlePointerControl}
                   onClearAll={handleClearTouch}
                 />
@@ -343,6 +400,7 @@ export default function App() {
               onChangeMode={(m) => engineRef.current?.setMode(m)}
               onChangeCamera={(c) => engineRef.current?.setCameraMode(c)}
               onUpdateSettings={handleUpdateSettings}
+              onOpenGarage={handleOpenGarage}
               onReturnTitle={handleReturnTitle}
             />
           )}

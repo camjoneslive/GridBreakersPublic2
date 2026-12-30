@@ -1,4 +1,9 @@
-import { applySteeringCurve, smoothSteeringInput, STEERING_DEFAULTS } from './steering';
+import {
+  applyPedalAxisCurve,
+  applySteeringCurve,
+  smoothSteeringInput,
+  STEERING_DEFAULTS,
+} from './steering';
 import { InputState, SteeringStyle, TouchControlName } from './types';
 
 export interface InputCallbacks {
@@ -7,14 +12,17 @@ export interface InputCallbacks {
   onRestart: () => void;
   onToggleMute: () => void;
   onStartFromTitle: () => void;
+  onSkipCinematic: () => boolean;
   onFirstInteraction: () => void;
 }
 
 /**
- * Unified keyboard + multi-touch input hub.
- * Tracks individual pointer IDs per control and supports smooth analog
- * left-thumb drag steering (-1.0..+1.0) with progressive response curve,
- * configurable dead zone, and fail-safe cleanup across focus/visibility loss.
+ * Unified keyboard + dual-thumb multi-touch input hub.
+ * Tracks individual pointer IDs independently:
+ * - Left thumb: horizontal analog steering (-1..+1) with progressive curve & dead zone
+ * - Right thumb: vertical analog pedal axis (+1 gas .. 0 coast .. -1 brake/reverse)
+ * - Separate handbrake / drift pointer control
+ * - Desktop keyboard controls remain sharp and simultaneously supported
  */
 export class InputController {
   private keys = new Set<string>();
@@ -22,8 +30,13 @@ export class InputController {
   private manualTouch = new Map<TouchControlName, boolean>();
   private steeringStyle: SteeringStyle = 'slider';
   private steeringDeadZone = STEERING_DEFAULTS.deadZone;
+
   private analogSteerPointerId: number | null = null;
   private analogSteerRaw = 0;
+
+  private analogPedalPointerId: number | null = null;
+  private analogPedalRaw = 0; // +1 = full throttle (up), 0 = coast, -1 = full brake (down)
+
   private filteredSteer = 0;
   private lastSampleMs = 0;
   private callbacks: InputCallbacks;
@@ -74,6 +87,8 @@ export class InputController {
     this.manualTouch.clear();
     this.analogSteerPointerId = null;
     this.analogSteerRaw = 0;
+    this.analogPedalPointerId = null;
+    this.analogPedalRaw = 0;
   }
 
   public clearAll(): void {
@@ -96,8 +111,25 @@ export class InputController {
     }
   }
 
+  public setAnalogPedal(pointerId: number, rawValue: number, active: boolean): void {
+    if (active) {
+      this.callbacks.onFirstInteraction();
+      if (this.analogPedalPointerId === null || this.analogPedalPointerId === pointerId) {
+        this.analogPedalPointerId = pointerId;
+        this.analogPedalRaw = Math.max(-1, Math.min(1, rawValue));
+      }
+    } else if (this.analogPedalPointerId === pointerId) {
+      this.analogPedalPointerId = null;
+      this.analogPedalRaw = 0;
+    }
+  }
+
   public getAnalogSteerRaw(): number {
     return this.analogSteerRaw;
+  }
+
+  public getAnalogPedalRaw(): number {
+    return this.analogPedalRaw;
   }
 
   public setTouchPointer(
@@ -135,28 +167,39 @@ export class InputController {
     this.lastSampleMs = now;
 
     const k = this.keys;
-    const throttle =
-      k.has('KeyW') || k.has('ArrowUp') || this.isTouchControlActive('throttle') ? 1 : 0;
-    const brake =
-      k.has('KeyS') || k.has('ArrowDown') || this.isTouchControlActive('brake') ? 1 : 0;
+    const keyThrottle = k.has('KeyW') || k.has('ArrowUp');
+    const keyBrake = k.has('KeyS') || k.has('ArrowDown');
     const keyLeft = k.has('KeyA') || k.has('ArrowLeft');
     const keyRight = k.has('KeyD') || k.has('ArrowRight');
     const touchLeft = this.isTouchControlActive('left');
     const touchRight = this.isTouchControlActive('right');
     const handbrake = k.has('Space') || this.isTouchControlActive('handbrake');
 
+    // Right-thumb vertical analog pedal axis (mutually exclusive gas vs brake)
+    let throttle = 0;
+    let brake = 0;
+    if (keyThrottle || keyBrake) {
+      throttle = keyThrottle ? 1 : 0;
+      brake = keyBrake ? 1 : 0;
+    } else if (this.analogPedalPointerId !== null) {
+      const mapped = applyPedalAxisCurve(this.analogPedalRaw);
+      throttle = mapped.throttle;
+      brake = mapped.brake;
+    } else {
+      throttle = this.isTouchControlActive('throttle') ? 1 : 0;
+      brake = this.isTouchControlActive('brake') ? 1 : 0;
+    }
+
+    // Left-thumb horizontal analog steering
     let targetSteer = 0;
     if (keyLeft || keyRight) {
-      // Desktop keyboard stays razor-sharp; opposing keys cancel cleanly to 0
       targetSteer = (keyRight ? 1 : 0) - (keyLeft ? 1 : 0);
     } else if (this.analogSteerPointerId !== null) {
-      // Precision left-thumb analog steering with progressive curve + dead zone
       targetSteer = applySteeringCurve(this.analogSteerRaw, this.steeringDeadZone);
     } else if (touchLeft || touchRight) {
       targetSteer = (touchRight ? 1 : 0) - (touchLeft ? 1 : 0);
     }
 
-    // Smooth analog filtering for natural transitions without lag or snap
     const turnInLambda = this.analogSteerPointerId !== null ? 24.0 : 18.0;
     const returnLambda = 26.0;
     this.filteredSteer = smoothSteeringInput(
@@ -180,6 +223,10 @@ export class InputController {
     if (this.analogSteerPointerId === e.pointerId) {
       this.analogSteerPointerId = null;
       this.analogSteerRaw = 0;
+    }
+    if (this.analogPedalPointerId === e.pointerId) {
+      this.analogPedalPointerId = null;
+      this.analogPedalRaw = 0;
     }
   };
 
@@ -205,6 +252,11 @@ export class InputController {
     if (this.isTitleActive() && (code === 'Enter' || code === 'Space')) {
       e.preventDefault();
       this.callbacks.onStartFromTitle();
+      return;
+    }
+
+    if ((code === 'Space' || code === 'Escape') && this.callbacks.onSkipCinematic()) {
+      e.preventDefault();
       return;
     }
 

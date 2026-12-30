@@ -2,11 +2,16 @@ import * as THREE from 'three';
 import { VehicleAudio } from './audio';
 import { CameraRig } from './cameraRig';
 import { CinematicPipeline, createCinematicPipeline } from './cinematicPipeline';
+import { CinematicController } from './cinematicSystem';
 import { createEnvironment, EnvironmentRig } from './environment';
+import { createGarageStage, GarageCameraPreset, GarageStageRig } from './garageViewer';
 import { InputController } from './input';
+import { copyVehicleState, interpolateVehicleState } from './interpolation';
+import { PerfGovernor } from './perfGovernor';
 import {
   createLapState,
   createVehicleState,
+  PhysicsOverrides,
   stepLapLogic,
   stepVehiclePhysics,
 } from './physics';
@@ -15,9 +20,24 @@ import { createNightCityEnvironmentMap } from './reflectionSystem';
 import {
   GRAPHICS_PROFILES,
   loadBestLap,
+  loadBestStuntScore,
+  loadSettings,
   saveBestLap,
+  saveBestStuntScore,
   saveSettings,
 } from './settings';
+import {
+  createShiftWorld,
+  getShiftRoadCenterZ,
+  SHIFT_TOTAL_LENGTH,
+  ShiftWorldRig,
+} from './shiftWorld';
+import {
+  createStuntWorld,
+  sampleStuntFloor,
+  stepStuntSimulation,
+  StuntWorldRig,
+} from './stuntWorld';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
 import { TRACK } from './track';
 import {
@@ -28,9 +48,16 @@ import {
   GraphicsPreset,
   HudSnapshot,
   LapState,
+  SurfaceType,
   TouchControlName,
   VehicleState,
 } from './types';
+import {
+  INDUCTION_SPECS,
+  loadVehicleConfig,
+  saveVehicleConfig,
+  VehicleConfig,
+} from './vehicleConfig';
 import { createVehicleRig, VehicleRig } from './vehicleVisuals';
 
 export interface EngineCallbacks {
@@ -39,6 +66,7 @@ export interface EngineCallbacks {
 }
 
 const FIXED_DT = 1 / 60;
+const MAX_STEPS_PER_FRAME = 4;
 
 export function detectSoftwareWebGL(): boolean {
   try {
@@ -62,23 +90,42 @@ export class GameEngine {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
+  private nightHemiLight: THREE.HemisphereLight | null = null;
+  private nightRimLight: THREE.DirectionalLight | null = null;
   private moonLight: THREE.DirectionalLight | null = null;
   private envTex: THREE.Texture | null = null;
   private textures: ProceduralTextureSet | null = null;
   private environment: EnvironmentRig | null = null;
+  private shiftWorld: ShiftWorldRig | null = null;
+  private stuntWorld: StuntWorldRig | null = null;
+  private garageStage: GarageStageRig | null = null;
   private rain: RainSystem | null = null;
   private pipeline: CinematicPipeline | null = null;
   private vehicleRig: VehicleRig | null = null;
   private cameraRig: CameraRig | null = null;
   private audio = new VehicleAudio();
   private input: InputController;
+  private perfGovernor = new PerfGovernor();
+  private cinematic = new CinematicController();
 
   private gameState: GameState = GameState.Title;
   private mode: GameMode = GameMode.TimeTrial;
   private cameraMode: CameraMode = CameraMode.Chase;
   private settings: GameSettings;
+  private vehicleConfig: VehicleConfig;
+
+  private prevVehicle: VehicleState = createVehicleState();
   private vehicle: VehicleState = createVehicleState();
+  private renderVehicle: VehicleState = createVehicleState();
   private lap: LapState;
+
+  // Target ride height & visual armor blend for SHIFT transitions
+  private targetRideHeight = 0;
+  private targetTerrainVisual = 0;
+
+  // Garage pointer orbit tracking
+  private garagePointers = new Map<number, { x: number; y: number }>();
+  private lastPinchDist: number | null = null;
 
   private frameId = 0;
   private isTimeoutFrame = false;
@@ -98,12 +145,15 @@ export class GameEngine {
     callbacks: EngineCallbacks,
   ) {
     this.container = container;
-    this.settings = { ...initialSettings };
+    this.settings = { ...loadSettings(), ...initialSettings };
+    this.vehicleConfig = loadVehicleConfig();
     this.mode = initialMode;
     this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareWebGL();
     this.lap = createLapState(initialMode, loadBestLap(), 3);
-    this.audio.setMuted(initialSettings.muted);
+    this.audio.setMuted(this.settings.muted);
+    this.audio.setInduction(this.vehicleConfig.induction);
+    this.perfGovernor.setEnabled(this.settings.adaptivePerformance);
 
     this.input = new InputController(
       {
@@ -111,26 +161,33 @@ export class GameEngine {
         onTogglePause: () => {
           if (this.gameState === GameState.Playing) this.setGameState(GameState.Paused);
           else if (this.gameState === GameState.Paused) this.setGameState(GameState.Playing);
+          else if (this.gameState === GameState.Garage) this.closeGarage();
         },
         onRestart: () => {
-          if (this.gameState === GameState.Playing || this.gameState === GameState.Paused || this.gameState === GameState.Finished) {
+          if (
+            this.gameState === GameState.Playing ||
+            this.gameState === GameState.Paused ||
+            this.gameState === GameState.Finished
+          ) {
             this.restartRun();
           }
         },
         onToggleMute: () => this.updateSettings({ muted: !this.settings.muted }),
         onStartFromTitle: () => this.startGame(this.mode),
+        onSkipCinematic: () => this.skipCinematic(),
         onFirstInteraction: () => this.audio.unlock(),
       },
       () => this.gameState === GameState.Title,
     );
 
-    this.input.setSteeringStyle(initialSettings.steeringStyle);
-    this.input.setSteeringDeadZone(initialSettings.steeringDeadZone);
+    this.input.setSteeringStyle(this.settings.steeringStyle);
+    this.input.setSteeringDeadZone(this.settings.steeringDeadZone);
 
     if (autostart) {
       this.gameState = GameState.Playing;
     }
 
+    this.resetVehicleForMode(this.mode);
     this.syncBodyState();
     this.initScene();
   }
@@ -151,10 +208,7 @@ export class GameEngine {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
-    const pr = this.isSoftwareGl
-      ? 1
-      : Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
-    renderer.setPixelRatio(pr);
+    this.applyPixelRatio(renderer);
     renderer.shadowMap.enabled = !this.isSoftwareGl && profile.shadowsEnabled;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -167,6 +221,11 @@ export class GameEngine {
     renderer.domElement.setAttribute('data-testid', 'game-canvas');
     renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
     renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+    renderer.domElement.addEventListener('pointerdown', this.handleGaragePointerDown);
+    renderer.domElement.addEventListener('pointermove', this.handleGaragePointerMove);
+    renderer.domElement.addEventListener('pointerup', this.handleGaragePointerUp);
+    renderer.domElement.addEventListener('pointercancel', this.handleGaragePointerUp);
+    renderer.domElement.addEventListener('wheel', this.handleGarageWheel, { passive: true });
 
     this.container.innerHTML = '';
     this.container.appendChild(renderer.domElement);
@@ -174,38 +233,54 @@ export class GameEngine {
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b1426);
-    // Layered midnight urban haze: clear near the road, atmospheric fade into the skyline
     scene.fog = new THREE.FogExp2(0x0e182e, 0.0029);
     this.scene = scene;
 
     const camera = new THREE.PerspectiveCamera(56, w / h, 0.12, profile.drawDistance);
     this.camera = camera;
 
-    // Layer A: Procedural Nighttime Urban PMREM Reflection Map
     this.envTex = createNightCityEnvironmentMap(renderer);
     scene.environment = this.envTex;
 
-    // Procedural PBR textures (wet asphalt, puddles, facades, neon signs, crosswalks)
     const textures = createProceduralTextures(
       renderer.capabilities.getMaxAnisotropy(),
       this.settings.graphicsPreset === GraphicsPreset.Performance,
     );
     this.textures = textures;
 
-    // Nightfall Urban District Environment
+    // 1. Flagship NIGHTFALL Urban Circuit
     const env = createEnvironment(textures, profile);
     this.environment = env;
     scene.add(env.group);
 
-    // Pooled Camera-Relative Rain Streaks
+    // 2. SHIFT Multi-Terrain World
+    const shiftWorld = createShiftWorld();
+    shiftWorld.group.visible = false;
+    this.shiftWorld = shiftWorld;
+    scene.add(shiftWorld.group);
+
+    // 3. STUNT WORLDS Toybox City
+    const stuntWorld = createStuntWorld(loadBestStuntScore());
+    stuntWorld.group.visible = false;
+    this.stuntWorld = stuntWorld;
+    scene.add(stuntWorld.group);
+
+    // 4. Interactive 3D Garage Showroom
+    const garageStage = createGarageStage();
+    garageStage.group.visible = false;
+    this.garageStage = garageStage;
+    scene.add(garageStage.group);
+
+    // Rain streaks (active in Nightfall only)
     const rain = createRainSystem(profile.rainCount);
     this.rain = rain;
     scene.add(rain.mesh);
 
-    // Cinematic Nighttime Lighting Rig (cool moonlight key + midnight hemi + subtle warm/cyan fill)
+    // Nightfall lighting rig
     const hemi = new THREE.HemisphereLight(0x3a6499, 0x161c28, 0.78);
     hemi.position.set(0, 120, 0);
     scene.add(hemi);
+    this.nightHemiLight = hemi;
 
     const moon = new THREE.DirectionalLight(0xaad0ff, 1.35);
     moon.position.copy(env.moonDirection).multiplyScalar(140);
@@ -224,27 +299,20 @@ export class GameEngine {
     scene.add(moon.target);
     this.moonLight = moon;
 
-    // Subtle warm city horizon bounce fill for vehicle silhouette separation
     const rimLight = new THREE.DirectionalLight(0xffb57a, 0.42);
     rimLight.position.set(90, 28, 85);
     scene.add(rimLight);
+    this.nightRimLight = rimLight;
 
-    // Vehicle Hero Rig
-    const rig = createVehicleRig(textures, this.isSoftwareGl);
+    // Shared VX-01 Signature Vehicle Rig (reused across Garage, Nightfall, SHIFT, STUNT)
+    const rig = createVehicleRig(textures, this.isSoftwareGl, this.vehicleConfig);
     this.vehicleRig = rig;
     scene.add(rig.root);
     rig.update(this.vehicle);
 
-    // Camera Rig
     const camRig = new CameraRig(camera);
     this.cameraRig = camRig;
-    if (this.gameState === GameState.Playing) {
-      camRig.snapToVehicle(this.vehicle, this.settings.cameraDistance);
-    } else {
-      camRig.update(0.016, this.gameState, this.cameraMode, this.vehicle, rig, this.settings);
-    }
 
-    // Controlled Cinematic Post-Processing Pipeline (skipped cleanly on Software WebGL / Performance)
     this.pipeline = createCinematicPipeline(
       renderer,
       scene,
@@ -253,7 +321,14 @@ export class GameEngine {
       profile,
     );
 
-    // Pre-warm shaders on GPU devices
+    this.syncActiveWorldVisibility();
+
+    if (this.gameState === GameState.Playing) {
+      camRig.snapToVehicle(this.vehicle, this.settings.cameraDistance);
+    } else {
+      camRig.update(0.016, this.gameState, this.cameraMode, this.vehicle, rig, this.settings);
+    }
+
     if (!this.isSoftwareGl) {
       renderer.compile(scene, camera);
     }
@@ -262,6 +337,7 @@ export class GameEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleOrientationResize);
     document.addEventListener('fullscreenchange', this.handleOrientationResize);
+    document.addEventListener('visibilitychange', this.handleVisibilityPause);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.handleResize());
       this.resizeObserver.observe(this.container);
@@ -271,6 +347,21 @@ export class GameEngine {
     this.lastTime = performance.now();
     this.scheduleNextFrame(false);
   }
+
+  private applyPixelRatio(renderer: THREE.WebGLRenderer): void {
+    const profile = GRAPHICS_PROFILES[this.settings.graphicsPreset];
+    const scale = this.settings.adaptivePerformance ? this.perfGovernor.getRenderScale() : 1.0;
+    const pr = this.isSoftwareGl
+      ? 1
+      : Math.max(0.7, Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap) * scale);
+    renderer.setPixelRatio(pr);
+  }
+
+  private handleVisibilityPause = (): void => {
+    if (document.hidden && this.cinematic.isActive()) {
+      this.cinematic.skip();
+    }
+  };
 
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
@@ -285,7 +376,6 @@ export class GameEngine {
   private handleOrientationResize = (): void => {
     this.handleResize();
     if (this.resizeTimerId !== null) window.clearTimeout(this.resizeTimerId);
-    // Mobile browsers often settle visualViewport/innerHeight a beat after rotation
     this.resizeTimerId = window.setTimeout(() => {
       this.resizeTimerId = null;
       this.handleResize();
@@ -303,27 +393,222 @@ export class GameEngine {
     this.pipeline?.setSize(w, h);
   };
 
+  // Interactive 3D Garage Orbit / Pinch-Zoom Pointer Handlers
+  private handleGaragePointerDown = (e: PointerEvent): void => {
+    if (this.gameState !== GameState.Garage) return;
+    this.garagePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    this.renderer?.domElement.setPointerCapture?.(e.pointerId);
+    if (this.garagePointers.size === 2) {
+      const pts = Array.from(this.garagePointers.values());
+      this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    }
+  };
+
+  private handleGaragePointerMove = (e: PointerEvent): void => {
+    if (this.gameState !== GameState.Garage || !this.garageStage) return;
+    const prev = this.garagePointers.get(e.pointerId);
+    if (!prev) return;
+
+    if (this.garagePointers.size === 1) {
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      this.garageStage.orbitBy(dx, dy);
+    } else if (this.garagePointers.size === 2) {
+      this.garagePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pts = Array.from(this.garagePointers.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (this.lastPinchDist !== null) {
+        this.garageStage.zoomBy((this.lastPinchDist - dist) * 0.014);
+      }
+      this.lastPinchDist = dist;
+    }
+    this.garagePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  };
+
+  private handleGaragePointerUp = (e: PointerEvent): void => {
+    this.garagePointers.delete(e.pointerId);
+    if (this.garagePointers.size < 2) {
+      this.lastPinchDist = null;
+    }
+  };
+
+  private handleGarageWheel = (e: WheelEvent): void => {
+    if (this.gameState !== GameState.Garage || !this.garageStage) return;
+    this.garageStage.zoomBy(e.deltaY * 0.004);
+  };
+
   private syncBodyState(): void {
     document.body.dataset.state =
       this.gameState === GameState.Finished ? 'gameover' : this.gameState;
   }
 
+  private syncActiveWorldVisibility(): void {
+    const inGarage = this.gameState === GameState.Garage;
+    const inShift = !inGarage && this.gameState !== GameState.Title && this.mode === GameMode.Shift;
+    const inStunt = !inGarage && this.gameState !== GameState.Title && this.mode === GameMode.Stunt;
+    const inNightfall = !inGarage && !inShift && !inStunt;
+
+    if (this.environment) this.environment.group.visible = inNightfall;
+    if (this.rain) this.rain.mesh.visible = inNightfall;
+    if (this.nightHemiLight) this.nightHemiLight.visible = inNightfall;
+    if (this.nightRimLight) this.nightRimLight.visible = inNightfall;
+    if (this.moonLight) this.moonLight.visible = inNightfall;
+
+    if (this.shiftWorld) this.shiftWorld.group.visible = inShift;
+    if (this.stuntWorld) this.stuntWorld.group.visible = inStunt;
+    if (this.garageStage) this.garageStage.group.visible = inGarage;
+
+    if (this.scene && this.scene.background instanceof THREE.Color && this.scene.fog instanceof THREE.FogExp2) {
+      if (inGarage) {
+        this.scene.background.setHex(0x0b0f17);
+        this.scene.fog.color.setHex(0x0b0f17);
+        this.scene.fog.density = 0.018;
+      } else if (inNightfall) {
+        this.scene.background.setHex(0x0b1426);
+        this.scene.fog.color.setHex(0x0e182e);
+        this.scene.fog.density = 0.0029;
+      } else if (inStunt) {
+        this.scene.background.setHex(0x7ac7f6);
+        this.scene.fog.color.setHex(0xbbe1fa);
+        this.scene.fog.density = 0.0018;
+      } else if (inShift) {
+        this.scene.background.setHex(0x3b8fd8);
+        this.scene.fog.color.setHex(0x8cc9f0);
+        this.scene.fog.density = 0.0022;
+      }
+    }
+
+    if (this.vehicleRig) {
+      this.vehicleRig.setEngineBayOpen(inGarage && this.garageStage?.getPreset() === 'engine');
+    }
+  }
+
+  private resetVehicleForMode(mode: GameMode): void {
+    const v = createVehicleState(TRACK);
+    if (mode === GameMode.Shift) {
+      v.x = 12;
+      v.z = getShiftRoadCenterZ(12);
+      v.prevX = v.x;
+      v.prevZ = v.z;
+      v.y = 0;
+      v.heading = 0;
+      v.surface = SurfaceType.Asphalt;
+      this.targetRideHeight = 0;
+      this.targetTerrainVisual = 0;
+      this.shiftWorld?.reset();
+    } else if (mode === GameMode.Stunt) {
+      v.x = 0;
+      v.z = 0;
+      v.prevX = 0;
+      v.prevZ = 0;
+      v.y = 0;
+      v.heading = 0;
+      v.surface = SurfaceType.Plastic;
+      this.targetRideHeight = 0;
+      this.targetTerrainVisual = 0;
+      this.stuntWorld?.reset(loadBestStuntScore());
+    } else {
+      this.targetRideHeight = 0;
+      this.targetTerrainVisual = 0;
+    }
+    this.vehicle = v;
+    copyVehicleState(v, this.prevVehicle);
+    copyVehicleState(v, this.renderVehicle);
+  }
+
   public startGame(mode: GameMode): void {
     this.audio.unlock();
+    this.cinematic.cancel();
     this.mode = mode;
-    this.vehicle = createVehicleState(TRACK);
+    this.resetVehicleForMode(mode);
     this.lap = createLapState(mode, loadBestLap(), 3);
     this.environment?.resetParticles();
+    this.vehicleRig?.setEngineBayOpen(false);
     this.vehicleRig?.update(this.vehicle);
-    this.cameraRig?.snapToVehicle(this.vehicle, this.settings.cameraDistance);
+    this.perfGovernor.reset();
     this.input.clearAll();
     this.setGameState(GameState.Playing);
+    this.syncActiveWorldVisibility();
+    this.cameraRig?.snapToVehicle(this.vehicle, this.settings.cameraDistance);
     this.emitSnapshot(true);
+  }
+
+  public openGarage(): void {
+    this.audio.unlock();
+    this.cinematic.cancel();
+    this.input.clearAll();
+    this.audio.silenceLoops();
+    this.garagePointers.clear();
+    // Place VX-01 cleanly at turntable origin
+    const showroomCar = createVehicleState(TRACK);
+    showroomCar.x = 0;
+    showroomCar.y = 0;
+    showroomCar.z = 0;
+    showroomCar.heading = 0;
+    showroomCar.rideHeightOffset = 0;
+    showroomCar.terrainVisualBlend = 0;
+    this.vehicle = showroomCar;
+    copyVehicleState(showroomCar, this.prevVehicle);
+    copyVehicleState(showroomCar, this.renderVehicle);
+    this.vehicleRig?.setCockpitView(false);
+    this.vehicleRig?.update(this.vehicle);
+    this.garageStage?.applyPreset('hero', true);
+    this.setGameState(GameState.Garage);
+    this.syncActiveWorldVisibility();
+    this.emitSnapshot(true);
+  }
+
+  public closeGarage(): void {
+    this.garagePointers.clear();
+    this.vehicleRig?.setEngineBayOpen(false);
+    this.resetVehicleForMode(GameMode.TimeTrial);
+    this.setGameState(GameState.Title);
+    this.syncActiveWorldVisibility();
+    this.vehicleRig?.update(this.vehicle);
+    this.emitSnapshot(true);
+  }
+
+  public setGaragePreset(preset: GarageCameraPreset): void {
+    this.garageStage?.applyPreset(preset, true);
+    if (this.vehicleRig) {
+      this.vehicleRig.setEngineBayOpen(preset === 'engine');
+    }
+  }
+
+  public getVehicleConfig(): VehicleConfig {
+    return this.vehicleConfig;
+  }
+
+  public setVehicleConfig(partial: Partial<VehicleConfig>): void {
+    this.vehicleConfig = { ...this.vehicleConfig, ...partial };
+    saveVehicleConfig(this.vehicleConfig);
+    this.vehicleRig?.applyConfig(this.vehicleConfig);
+    this.audio.setInduction(this.vehicleConfig.induction);
+    if (partial.induction) {
+      this.vehicle.boostBar = 0;
+      this.audio.playBeep(true);
+    }
+    this.emitSnapshot(true);
+  }
+
+  public skipCinematic(): boolean {
+    if (!this.cinematic.isActive()) return false;
+    const skipped = this.cinematic.skip();
+    if (skipped) {
+      // Snap SHIFT vehicle armor/suspension immediately on skip
+      if (this.mode === GameMode.Shift) {
+        this.vehicle.rideHeightOffset = this.targetRideHeight;
+        this.vehicle.terrainVisualBlend = this.targetTerrainVisual;
+        copyVehicleState(this.vehicle, this.renderVehicle);
+      }
+      this.emitSnapshot(true);
+    }
+    return skipped;
   }
 
   public setMode(mode: GameMode): void {
     this.mode = mode;
-    if (this.gameState !== GameState.Title) {
+    if (this.gameState !== GameState.Title && this.gameState !== GameState.Garage) {
       this.startGame(mode);
     } else {
       this.emitSnapshot(true);
@@ -340,7 +625,11 @@ export class GameEngine {
     if (next === GameState.Paused || next === GameState.Title || next === GameState.Finished) {
       this.input.clearAll();
       this.audio.silenceLoops();
+      if (next !== GameState.Paused && this.cinematic.isActive()) {
+        this.cinematic.cancel();
+      }
     }
+    this.syncActiveWorldVisibility();
     this.emitSnapshot(true);
   }
 
@@ -355,27 +644,20 @@ export class GameEngine {
     this.emitSnapshot(true);
   }
 
-  public setTouchInput(
-    control: TouchControlName,
-    active: boolean,
-  ): void {
+  public setTouchInput(control: TouchControlName, active: boolean): void {
     this.input.setTouchControl(control, active);
   }
 
-  public setTouchPointer(
-    pointerId: number,
-    control: TouchControlName,
-    active: boolean,
-  ): void {
+  public setTouchPointer(pointerId: number, control: TouchControlName, active: boolean): void {
     this.input.setTouchPointer(pointerId, control, active);
   }
 
-  public setAnalogSteer(
-    pointerId: number,
-    rawValue: number,
-    active: boolean,
-  ): void {
+  public setAnalogSteer(pointerId: number, rawValue: number, active: boolean): void {
     this.input.setAnalogSteer(pointerId, rawValue, active);
+  }
+
+  public setAnalogPedal(pointerId: number, rawValue: number, active: boolean): void {
+    this.input.setAnalogPedal(pointerId, rawValue, active);
   }
 
   public clearTouchInputs(): void {
@@ -397,13 +679,21 @@ export class GameEngine {
     if (partial.steeringDeadZone !== undefined) {
       this.input.setSteeringDeadZone(this.settings.steeringDeadZone);
     }
+    if (partial.adaptivePerformance !== undefined) {
+      this.perfGovernor.setEnabled(this.settings.adaptivePerformance);
+      if (this.renderer) this.applyPixelRatio(this.renderer);
+    }
 
-    if (this.renderer && this.camera && this.moonLight && this.environment && partial.graphicsPreset && partial.graphicsPreset !== prevPreset) {
+    if (
+      this.renderer &&
+      this.camera &&
+      this.moonLight &&
+      this.environment &&
+      partial.graphicsPreset &&
+      partial.graphicsPreset !== prevPreset
+    ) {
       const profile = GRAPHICS_PROFILES[this.settings.graphicsPreset];
-      const pr = this.isSoftwareGl
-        ? 1
-        : Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
-      this.renderer.setPixelRatio(pr);
+      this.applyPixelRatio(this.renderer);
       const enableShadows = !this.isSoftwareGl && profile.shadowsEnabled;
       this.renderer.shadowMap.enabled = enableShadows;
       this.moonLight.castShadow = enableShadows;
@@ -459,80 +749,214 @@ export class GameEngine {
   }
 
   private tick = (): void => {
-    if (this.disposed || !this.renderer || !this.scene || !this.camera || !this.environment || !this.vehicleRig || !this.cameraRig) {
+    if (
+      this.disposed ||
+      !this.renderer ||
+      !this.scene ||
+      !this.camera ||
+      !this.environment ||
+      !this.vehicleRig ||
+      !this.cameraRig
+    ) {
       return;
     }
 
     const now = performance.now();
-    const rawDt = (now - this.lastTime) / 1000;
+    const rawMs = now - this.lastTime;
+    const rawDt = rawMs / 1000;
     this.lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
     this.elapsedTime += dt;
 
-    if (this.gameState === GameState.Playing) {
-      this.accumulator += dt;
-      const inp = this.input.getInputState();
-      while (this.accumulator >= FIXED_DT) {
-        const holdLaunch = this.mode === GameMode.TimeTrial && this.lap.countdown > 0;
-        stepVehiclePhysics(this.vehicle, inp, FIXED_DT, holdLaunch, TRACK);
-        const ev = stepLapLogic(this.lap, this.vehicle, this.mode, FIXED_DT, TRACK);
+    // Adaptive Frame-Time Governor (smooth hysteresis pixel ratio scaling)
+    if (this.perfGovernor.recordFrame(rawMs, dt, this.isSoftwareGl)) {
+      this.applyPixelRatio(this.renderer);
+    }
 
-        if (this.vehicle.impactIntensity > 0.08) {
-          this.cameraRig.addTrauma(this.vehicle.impactIntensity * 0.72);
-          this.audio.playImpact(this.vehicle.impactIntensity);
-        }
-        if (ev.countdownTick !== null) {
-          this.audio.playBeep(ev.countdownTick === 0);
-        }
-        if (ev.checkpointPassed) {
-          this.audio.playBeep(false);
-        }
-        if (ev.lapCompleted) {
-          if (this.lap.isNewBest && this.lap.bestLap !== null) {
-            saveBestLap(this.lap.bestLap);
+    const cineState = this.cinematic.step(dt);
+
+    if (this.gameState === GameState.Playing) {
+      this.accumulator = Math.min(this.accumulator + dt, FIXED_DT * MAX_STEPS_PER_FRAME);
+      const inp = this.input.getInputState();
+
+      let steps = 0;
+      while (this.accumulator >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
+        copyVehicleState(this.vehicle, this.prevVehicle);
+
+        if (this.mode === GameMode.Shift && this.shiftWorld) {
+          const sample = this.shiftWorld.getSample(this.vehicle.x);
+          const overrides: PhysicsOverrides = {
+            induction: this.vehicleConfig.induction,
+            surfaceOverride: sample.surfacePhysics,
+            surfaceTypeOverride: sample.region.surface,
+            skipCircuitCollisions: true,
+          };
+          stepVehiclePhysics(this.vehicle, inp, FIXED_DT, false, TRACK, overrides);
+          this.shiftWorld.keepVehicleInBounds(this.vehicle);
+
+          // Smoothly morph suspension height & rugged armor toward active region target
+          const morphRate = this.cinematic.isActive() ? 1.8 : 4.2;
+          this.vehicle.rideHeightOffset +=
+            (this.targetRideHeight - this.vehicle.rideHeightOffset) * (1 - Math.exp(-morphRate * FIXED_DT));
+          this.vehicle.terrainVisualBlend +=
+            (this.targetTerrainVisual - this.vehicle.terrainVisualBlend) * (1 - Math.exp(-morphRate * FIXED_DT));
+        } else if (this.mode === GameMode.Stunt && this.stuntWorld) {
+          const floor = sampleStuntFloor(this.vehicle.x, this.vehicle.z);
+          const overrides: PhysicsOverrides = {
+            induction: this.vehicleConfig.induction,
+            surfaceOverride: { grip: 1.08, drag: 0.9, rumble: 0.06 },
+            surfaceTypeOverride: SurfaceType.Plastic,
+            skipCircuitCollisions: true,
+            externalForceBoost: floor.onBoost ? floor.boostAccel : 0,
+            maxSpeedOverride: this.stuntWorld.tracker.boostTimer > 0 ? 88 : 74,
+          };
+          if (!this.stuntWorld.tracker.inLoop) {
+            stepVehiclePhysics(this.vehicle, inp, FIXED_DT, false, TRACK, overrides);
           }
-          this.audio.playLapChime(ev.raceFinished);
+          const stEv = stepStuntSimulation(
+            this.vehicle,
+            this.stuntWorld.tracker,
+            FIXED_DT,
+            inp.throttle,
+          );
+          if (stEv.enteredBoost) {
+            this.audio.playBoostWhoosh();
+            this.cameraRig.addTrauma(0.22);
+          }
+          if (stEv.launchedRamp) {
+            this.cinematic.start('stunt_jump', 1.4, 'BIG AIR', {
+              skippable: true,
+              phaseResolver: () => 'Airborne Jump',
+            });
+          }
+          if (stEv.enteredLoop) {
+            this.audio.playBoostWhoosh();
+            this.cinematic.start('stunt_loop', 2.4, '360° LOOP', {
+              skippable: true,
+              phaseResolver: (p) => (p < 0.5 ? 'Ascending Loop' : 'Exiting Inverted'),
+            });
+          }
+          if (stEv.completedLoop) {
+            this.audio.playLapChime(false);
+            saveBestStuntScore(this.stuntWorld.tracker.bestScore);
+          }
+          if (stEv.landedClean) {
+            this.audio.playImpact(0.28);
+            this.cameraRig.addTrauma(0.25);
+            saveBestStuntScore(this.stuntWorld.tracker.bestScore);
+          }
+          if (stEv.needsRespawn) {
+            this.resetVehicleForMode(GameMode.Stunt);
+            this.cameraRig.snapToVehicle(this.vehicle, this.settings.cameraDistance);
+          }
+        } else {
+          // Flagship NIGHTFALL Velocity Circuit (Time Trial / Free Drive)
+          const holdLaunch = this.mode === GameMode.TimeTrial && this.lap.countdown > 0;
+          const overrides: PhysicsOverrides = {
+            induction: this.vehicleConfig.induction,
+          };
+          stepVehiclePhysics(this.vehicle, inp, FIXED_DT, holdLaunch, TRACK, overrides);
+          const ev = stepLapLogic(this.lap, this.vehicle, this.mode, FIXED_DT, TRACK);
+
+          if (this.vehicle.impactIntensity > 0.08) {
+            this.cameraRig.addTrauma(this.vehicle.impactIntensity * 0.72);
+            this.audio.playImpact(this.vehicle.impactIntensity);
+          }
+          if (ev.countdownTick !== null) {
+            this.audio.playBeep(ev.countdownTick === 0);
+          }
+          if (ev.checkpointPassed) {
+            this.audio.playBeep(false);
+          }
+          if (ev.lapCompleted) {
+            if (this.lap.isNewBest && this.lap.bestLap !== null) {
+              saveBestLap(this.lap.bestLap);
+            }
+            this.audio.playLapChime(ev.raceFinished);
+          }
+          if (ev.raceFinished) {
+            this.setGameState(GameState.Finished);
+          }
         }
-        if (ev.raceFinished) {
-          this.setGameState(GameState.Finished);
-        }
+
         this.accumulator -= FIXED_DT;
+        steps += 1;
       }
+
+      // Interpolate strictly between prev & current physics steps (zero variable-Hz jitter!)
+      const alpha = Math.max(0, Math.min(1, this.accumulator / FIXED_DT));
+      interpolateVehicleState(this.prevVehicle, this.vehicle, alpha, this.renderVehicle);
+
+      // Update active world visual environment & SHIFT transformation trigger
+      if (this.mode === GameMode.Shift && this.shiftWorld) {
+        const shiftTick = this.shiftWorld.update(this.vehicle, this.scene, dt);
+        this.targetRideHeight = shiftTick.sample.rideHeightTarget;
+        this.targetTerrainVisual = shiftTick.sample.terrainVisualTarget;
+        if (shiftTick.crossedRegion) {
+          this.audio.playTransformSweep();
+          const reg = shiftTick.crossedRegion;
+          this.cinematic.start('transform', 12.0, `SHIFT: ${reg.name.toUpperCase()}`, {
+            skippable: true,
+            phaseResolver: (p) => {
+              if (p < 0.25) return 'Lifting Active Suspension';
+              if (p < 0.55) return `Swapping to ${reg.tireSetup}`;
+              if (p < 0.82) return 'Deploying Terrain Skid Armor';
+              return `Entering ${reg.name}`;
+            },
+          });
+        }
+      } else if (this.mode === GameMode.Stunt && this.stuntWorld) {
+        this.stuntWorld.updateVisuals(this.elapsedTime);
+      }
+
       this.audio.update(this.vehicle, true);
     } else {
       this.accumulator = 0;
+      copyVehicleState(this.vehicle, this.renderVehicle);
       this.audio.update(this.vehicle, false);
     }
 
-    // Keep directional moonlight shadow frustum centered around the car for crisp mobile shadows
-    if (this.moonLight && this.moonLight.castShadow) {
-      this.moonLight.position
-        .copy(this.environment.moonDirection)
-        .multiplyScalar(110)
-        .add(this.vehicleRig.root.position);
-      this.moonLight.target.position.copy(this.vehicleRig.root.position);
-      this.moonLight.target.updateMatrixWorld();
+    // Update vehicle rig using strictly interpolated renderVehicle
+    this.vehicleRig.update(this.renderVehicle);
+
+    if (this.gameState === GameState.Garage && this.garageStage) {
+      this.garageStage.updateCamera(this.camera, dt);
+    } else {
+      if (this.moonLight && this.moonLight.visible && this.moonLight.castShadow) {
+        this.moonLight.position
+          .copy(this.environment.moonDirection)
+          .multiplyScalar(110)
+          .add(this.vehicleRig.root.position);
+        this.moonLight.target.position.copy(this.vehicleRig.root.position);
+        this.moonLight.target.updateMatrixWorld();
+      }
+
+      const activeProfile = GRAPHICS_PROFILES[this.settings.graphicsPreset];
+      if (this.environment.group.visible) {
+        this.environment.updateGantryLights(
+          this.lap.countdown,
+          this.lap.raceStarted,
+          this.mode === GameMode.TimeTrial,
+        );
+        this.environment.update(this.camera, this.renderVehicle, dt, this.elapsedTime, activeProfile);
+      }
+
+      this.cameraRig.update(
+        dt,
+        this.gameState,
+        this.cameraMode,
+        this.renderVehicle,
+        this.vehicleRig,
+        this.settings,
+        cineState,
+      );
+
+      if (this.rain && this.rain.mesh.visible) {
+        this.rain.update(this.camera.position, dt, this.renderVehicle.speedAbs);
+      }
     }
 
-    const activeProfile = GRAPHICS_PROFILES[this.settings.graphicsPreset];
-    this.vehicleRig.update(this.vehicle);
-    this.environment.updateGantryLights(
-      this.lap.countdown,
-      this.lap.raceStarted,
-      this.mode === GameMode.TimeTrial,
-    );
-    this.cameraRig.update(
-      dt,
-      this.gameState,
-      this.cameraMode,
-      this.vehicle,
-      this.vehicleRig,
-      this.settings,
-    );
-    this.environment.update(this.camera, this.vehicle, dt, this.elapsedTime, activeProfile);
-    this.rain?.update(this.camera.position, dt, this.vehicle.speedAbs);
-
-    if (this.pipeline) {
+    if (this.pipeline && this.environment.group.visible && !this.isSoftwareGl) {
       this.pipeline.render(this.scene, this.camera, this.elapsedTime);
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -560,6 +984,7 @@ export class GameEngine {
       this.vehicle.speedAbs > 3.5
         ? Math.atan2(Math.abs(this.vehicle.lateralSpeed), Math.max(1, Math.abs(this.vehicle.speed)))
         : 0;
+    const cine = this.cinematic.getState();
 
     this.callbacks.onSnapshot({
       gameState: this.gameState,
@@ -568,12 +993,15 @@ export class GameEngine {
       speedKmh,
       gearLabel,
       rpmRatio: Math.max(0, Math.min(1, (this.vehicle.rpm - 900) / 7200)),
+      boostBar: this.vehicle.boostBar,
+      maxBoostBar: INDUCTION_SPECS[this.vehicleConfig.induction].maxBoostBar,
+      induction: this.vehicleConfig.induction,
       surface: this.vehicle.surface,
       zone: this.vehicle.zone,
       isDrifting: this.vehicle.isDrifting,
       driftAngleDeg: Math.round((driftRad * 180) / Math.PI),
-      wrongWay: this.lap.wrongWay,
-      countdown: this.lap.countdown,
+      wrongWay: this.mode === GameMode.TimeTrial ? this.lap.wrongWay : false,
+      countdown: this.mode === GameMode.TimeTrial ? this.lap.countdown : 0,
       currentLap: this.lap.currentLap,
       totalLaps: this.lap.totalLaps,
       lapTimer: this.lap.lapTimer,
@@ -589,6 +1017,30 @@ export class GameEngine {
       carX: this.vehicle.x,
       carZ: this.vehicle.z,
       carHeading: this.vehicle.heading,
+      shift:
+        this.mode === GameMode.Shift && this.shiftWorld
+          ? this.shiftWorld.getSnapshot(this.vehicle.x)
+          : null,
+      stunt:
+        this.mode === GameMode.Stunt && this.stuntWorld
+          ? this.stuntWorld.getSnapshot()
+          : null,
+      cinematic: cine.active
+        ? {
+            active: true,
+            label: cine.label,
+            phaseText: cine.phaseText,
+            progress: cine.progress,
+            skippable: cine.skippable,
+          }
+        : null,
+      perf:
+        this.settings.showPerfOverlay && this.renderer
+          ? this.perfGovernor.getStats(
+              this.renderer.info.render.calls,
+              this.renderer.info.render.triangles,
+            )
+          : null,
     });
   }
 
@@ -605,18 +1057,29 @@ export class GameEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleOrientationResize);
     document.removeEventListener('fullscreenchange', this.handleOrientationResize);
+    document.removeEventListener('visibilitychange', this.handleVisibilityPause);
     this.audio.dispose();
     this.pipeline?.dispose();
     this.rain?.dispose();
     this.vehicleRig?.dispose();
     this.environment?.dispose();
+    this.shiftWorld?.dispose();
+    this.stuntWorld?.dispose();
+    this.garageStage?.dispose();
     this.textures?.dispose();
     this.envTex?.dispose();
     if (this.renderer) {
       this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
       this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+      this.renderer.domElement.removeEventListener('pointerdown', this.handleGaragePointerDown);
+      this.renderer.domElement.removeEventListener('pointermove', this.handleGaragePointerMove);
+      this.renderer.domElement.removeEventListener('pointerup', this.handleGaragePointerUp);
+      this.renderer.domElement.removeEventListener('pointercancel', this.handleGaragePointerUp);
+      this.renderer.domElement.removeEventListener('wheel', this.handleGarageWheel);
       this.renderer.dispose();
       this.renderer = null;
     }
   }
 }
+
+export { SHIFT_TOTAL_LENGTH };

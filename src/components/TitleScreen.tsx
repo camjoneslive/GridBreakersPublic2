@@ -1,5 +1,5 @@
 import React from 'react';
-import { Settings, Smartphone } from 'lucide-react';
+import { Compass, Flame, Settings, Smartphone, Wrench } from 'lucide-react';
 import { formatRaceTime } from './format';
 import { GameMode } from '../game/types';
 
@@ -11,6 +11,8 @@ interface TitleScreenProps {
   rotateHint: string | null;
   onSelectMode: (mode: GameMode) => void;
   onStart: () => void;
+  onStartMode: (mode: GameMode) => void;
+  onOpenGarage: () => void;
   onOpenSettings: () => void;
 }
 
@@ -22,14 +24,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   rotateHint,
   onSelectMode,
   onStart,
+  onStartMode,
+  onOpenGarage,
   onOpenSettings,
 }) => {
+  const isVelocity = selectedMode === GameMode.TimeTrial || selectedMode === GameMode.FreeDrive;
+
   return (
     <div
       className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between safe-hud-pad"
       aria-label="Title screen"
     >
-      {/* Measured directional scrim for sharp legibility over live sunlit circuit */}
+      {/* Directional scrim preserving live Nightfall VX-01 hero view */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
@@ -45,8 +51,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         }}
       />
 
-      {/* Top-Right quick Settings access */}
-      <div className="relative z-10 flex justify-end px-2 pt-1 sm:px-4 sm:pt-1">
+      {/* Top-Right Garage & Settings access */}
+      <div className="relative z-10 flex justify-end gap-2 px-2 pt-1 sm:px-4 sm:pt-1">
+        <button
+          type="button"
+          data-testid="open-garage"
+          onClick={onOpenGarage}
+          className="pointer-events-auto h-9 px-3 rounded-lg border border-sky-400/35 bg-[#0c1624]/88 hover:bg-[#172840] text-sky-100 flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
+        >
+          <Wrench className="w-3.5 h-3.5 text-sky-300" />
+          <span>Garage</span>
+        </button>
         <button
           type="button"
           onClick={onOpenSettings}
@@ -58,12 +73,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </button>
       </div>
 
-      {/* Primary Left-Aligned Title Lockup */}
-      <div className="relative z-10 flex-1 flex flex-col justify-center px-3 sm:px-10 lg:px-14 max-w-xl">
-        <div className="mb-4 sm:mb-5">
+      {/* Primary Left-Aligned Main Hub */}
+      <div className="relative z-10 flex-1 flex flex-col justify-center px-3 sm:px-10 lg:px-14 max-w-2xl">
+        <div className="mb-3 sm:mb-4">
           <svg
             viewBox="0 0 420 112"
-            className="w-[260px] sm:w-[390px] h-auto"
+            className="w-[240px] sm:w-[360px] h-auto"
             role="img"
             aria-label="GRIDBREAKER VELOCITY"
           >
@@ -96,21 +111,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </svg>
         </div>
 
-        <p className="text-sm sm:text-base text-slate-200/90 max-w-md mb-5 leading-relaxed hud-text-shadow">
-          VX-01 V8 Supercar · Nightfall District rain-slicked circuit and drift plaza.
+        <p className="text-xs sm:text-sm text-slate-200/90 max-w-md mb-4 leading-relaxed hud-text-shadow">
+          VX-01 V8 Supercar · Nightfall Circuit, SHIFT Multi-Terrain &amp; Toybox Stunt Worlds.
           {bestLap !== null && (
-            <span className="block mt-1 font-mono-num text-sky-300 text-xs sm:text-sm">
+            <span className="block mt-1 font-mono-num text-sky-300 text-xs">
               Best lap {formatRaceTime(bestLap)}
             </span>
           )}
         </p>
 
-        {/* Mode selection segmented toggle */}
-        <div className="pointer-events-auto inline-flex items-center p-1 rounded-lg border border-white/15 bg-[#0c121a]/88 w-fit mb-4">
+        {/* Primary Mode Selector */}
+        <div className="pointer-events-auto inline-flex flex-wrap items-center p-1 rounded-lg border border-white/15 bg-[#0c121a]/88 w-fit mb-3 gap-1">
           <button
             type="button"
             onClick={() => onSelectMode(GameMode.TimeTrial)}
-            className={`px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               selectedMode === GameMode.TimeTrial
                 ? 'bg-[#2563eb] text-white'
                 : 'text-slate-200 hover:text-white'
@@ -121,7 +136,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <button
             type="button"
             onClick={() => onSelectMode(GameMode.FreeDrive)}
-            className={`px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               selectedMode === GameMode.FreeDrive
                 ? 'bg-[#2563eb] text-white'
                 : 'text-slate-200 hover:text-white'
@@ -131,25 +146,47 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </button>
         </div>
 
-        {/* Primary Launch Action */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-3">
+        {/* Launch Row: Primary Velocity + SHIFT + STUNT WORLDS */}
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             data-start="true"
             disabled={launching}
             onClick={onStart}
-            className="px-7 sm:px-9 py-3.5 rounded-lg bg-[#2563eb] hover:bg-[#3b82f6] active:scale-[0.98] disabled:opacity-75 text-white font-display font-bold text-2xl tracking-wider uppercase transition-all cursor-pointer shadow-lg shadow-black/40 focus-visible:outline-2 focus-visible:outline-white whitespace-nowrap shrink-0 flex items-center gap-2.5"
+            className="px-6 sm:px-8 py-3 rounded-lg bg-[#2563eb] hover:bg-[#3b82f6] active:scale-[0.98] disabled:opacity-75 text-white font-display font-bold text-xl sm:text-2xl tracking-wider uppercase transition-all cursor-pointer shadow-lg shadow-black/40 whitespace-nowrap shrink-0 flex items-center gap-2"
           >
-            {isTouchOrPortrait && <Smartphone className="w-5 h-5" />}
+            {isTouchOrPortrait && <Smartphone className="w-4 h-4" />}
             <span>
               {launching
                 ? 'Starting...'
                 : isTouchOrPortrait
                   ? 'Play in Landscape'
-                  : selectedMode === GameMode.TimeTrial
-                    ? 'Start Time Trial'
-                    : 'Enter Free Drive'}
+                  : isVelocity
+                    ? selectedMode === GameMode.TimeTrial
+                      ? 'Start Time Trial'
+                      : 'Enter Free Drive'
+                    : 'Play'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="launch-shift"
+            onClick={() => onStartMode(GameMode.Shift)}
+            className="px-4 py-3 rounded-lg border border-amber-400/45 bg-[#1b1409]/88 hover:bg-[#2c2110] text-amber-200 font-display font-bold text-lg tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
+          >
+            <Compass className="w-4 h-4 text-amber-300" />
+            <span>Shift</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="launch-stunt"
+            onClick={() => onStartMode(GameMode.Stunt)}
+            className="px-4 py-3 rounded-lg border border-cyan-400/45 bg-[#0a1822]/88 hover:bg-[#122b3d] text-cyan-200 font-display font-bold text-lg tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
+          >
+            <Flame className="w-4 h-4 text-cyan-300" />
+            <span>Stunt Worlds</span>
           </button>
         </div>
 
@@ -164,7 +201,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       <div className="relative z-10 px-3 sm:px-10 lg:px-14 pb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-200/85 hud-text-shadow">
         {isTouchOrPortrait ? (
           <span>
-            DRAG LEFT SLIDER = STEER · GAS = ACCELERATE · BRAKE = SLOW / REVERSE · HB = DRIFT
+            LEFT SLIDER = STEER · RIGHT SLIDER = GAS UP / BRAKE DOWN · HB = DRIFT
           </span>
         ) : (
           <span>

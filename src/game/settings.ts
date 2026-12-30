@@ -7,6 +7,7 @@ import {
 
 export const SETTINGS_STORAGE_KEY = 'gridbreaker_velocity_settings_v1';
 export const BEST_LAP_STORAGE_KEY = 'gridbreaker_velocity_best_lap_v1';
+export const BEST_STUNT_STORAGE_KEY = 'gridbreaker_velocity_best_stunt_v1';
 
 export const GRAPHICS_PROFILES: Record<GraphicsPreset, GraphicsProfile> = {
   [GraphicsPreset.Performance]: {
@@ -75,6 +76,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touchControls: TouchControlsMode.Auto,
   steeringStyle: 'slider',
   steeringDeadZone: 0.03,
+  adaptivePerformance: true,
+  showPerfOverlay: false,
   muted: false,
 };
 
@@ -122,6 +125,14 @@ export function loadSettings(): GameSettings {
         0.0,
         0.12,
       ),
+      adaptivePerformance:
+        typeof parsed.adaptivePerformance === 'boolean'
+          ? parsed.adaptivePerformance
+          : DEFAULT_SETTINGS.adaptivePerformance,
+      showPerfOverlay:
+        typeof parsed.showPerfOverlay === 'boolean'
+          ? parsed.showPerfOverlay
+          : DEFAULT_SETTINGS.showPerfOverlay,
       muted: Boolean(parsed.muted),
     };
   } catch {
@@ -151,6 +162,25 @@ export function loadBestLap(): number | null {
 export function saveBestLap(seconds: number): void {
   try {
     window.localStorage.setItem(BEST_LAP_STORAGE_KEY, seconds.toFixed(3));
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+export function loadBestStuntScore(): number {
+  try {
+    const raw = window.localStorage.getItem(BEST_STUNT_STORAGE_KEY);
+    if (!raw) return 0;
+    const val = Number(raw);
+    return Number.isFinite(val) && val > 0 ? Math.floor(val) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveBestStuntScore(score: number): void {
+  try {
+    window.localStorage.setItem(BEST_STUNT_STORAGE_KEY, String(Math.floor(score)));
   } catch {
     // Ignore storage quota or sandbox restrictions.
   }

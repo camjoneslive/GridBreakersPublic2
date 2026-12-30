@@ -20,6 +20,7 @@ interface PauseModalProps {
   onChangeMode: (mode: GameMode) => void;
   onChangeCamera: (cam: CameraMode) => void;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
+  onOpenGarage: () => void;
   onReturnTitle: () => void;
 }
 
@@ -36,6 +37,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onChangeMode,
   onChangeCamera,
   onUpdateSettings,
+  onOpenGarage,
   onReturnTitle,
 }) => {
   return (
@@ -72,18 +74,20 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
         <div className="space-y-4 text-sm">
           {/* Driving Mode */}
-          <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10">
             <span className="text-slate-300 font-medium">Mode</span>
-            <div className="inline-flex p-0.5 rounded-lg bg-black/35 border border-white/10">
+            <div className="inline-flex flex-wrap p-0.5 rounded-lg bg-black/35 border border-white/10">
               {([
                 [GameMode.TimeTrial, 'Time Trial'],
                 [GameMode.FreeDrive, 'Free Drive'],
+                [GameMode.Shift, 'SHIFT'],
+                [GameMode.Stunt, 'STUNT'],
               ] as const).map(([val, label]) => (
                 <button
                   key={val}
                   type="button"
                   onClick={() => onChangeMode(val)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                     mode === val
                       ? 'bg-[#f25c2a] text-white'
                       : 'text-slate-300 hover:text-white'
@@ -134,9 +138,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 max={1.45}
                 step={0.05}
                 value={settings.cameraDistance}
-                onChange={(e) =>
-                  onUpdateSettings({ cameraDistance: Number(e.target.value) })
-                }
+                onChange={(e) => onUpdateSettings({ cameraDistance: Number(e.target.value) })}
                 className="gb-slider"
               />
             </label>
@@ -153,9 +155,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 max={1.5}
                 step={0.05}
                 value={settings.cameraSensitivity}
-                onChange={(e) =>
-                  onUpdateSettings({ cameraSensitivity: Number(e.target.value) })
-                }
+                onChange={(e) => onUpdateSettings({ cameraSensitivity: Number(e.target.value) })}
                 className="gb-slider"
               />
             </label>
@@ -186,6 +186,32 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             </div>
           </div>
 
+          {/* Adaptive Performance & Optional Perf Overlay */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({ adaptivePerformance: !settings.adaptivePerformance })
+              }
+              className="text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+            >
+              Adaptive Scaling:{' '}
+              <span className={settings.adaptivePerformance ? 'text-emerald-400' : 'text-slate-400'}>
+                {settings.adaptivePerformance ? 'On' : 'Off'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ showPerfOverlay: !settings.showPerfOverlay })}
+              className="text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+            >
+              Perf Overlay:{' '}
+              <span className={settings.showPerfOverlay ? 'text-sky-400' : 'text-slate-400'}>
+                {settings.showPerfOverlay ? 'On' : 'Off'}
+              </span>
+            </button>
+          </div>
+
           {/* Touch Controls Toggle */}
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
             <span className="text-slate-300 font-medium">Touch Controls</span>
@@ -213,10 +239,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
           {/* Mobile Steering Style & Center Dead Zone */}
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
-            <span className="text-slate-300 font-medium">Steering</span>
+            <span className="text-slate-300 font-medium">Mobile Controls</span>
             <div className="inline-flex p-0.5 rounded-lg bg-black/35 border border-white/10">
               {([
-                ['slider', 'Drag Slider'],
+                ['slider', 'Dual Analog'],
                 ['buttons', 'Buttons'],
               ] as const).map(([val, label]) => (
                 <button
@@ -249,9 +275,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 max={0.1}
                 step={0.01}
                 value={settings.steeringDeadZone}
-                onChange={(e) =>
-                  onUpdateSettings({ steeringDeadZone: Number(e.target.value) })
-                }
+                onChange={(e) => onUpdateSettings({ steeringDeadZone: Number(e.target.value) })}
                 className="gb-slider"
               />
             </label>
@@ -260,13 +284,20 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           {/* Bottom actions */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
             <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={onOpenGarage}
+                className="text-xs font-semibold text-sky-300 hover:text-sky-200 underline underline-offset-4 cursor-pointer"
+              >
+                Open Garage
+              </button>
               {!isFromTitle && (
                 <button
                   type="button"
                   onClick={onReturnTitle}
                   className="text-xs font-medium text-slate-300 hover:text-white underline underline-offset-4 cursor-pointer"
                 >
-                  Return to Title
+                  Return to Hub
                 </button>
               )}
               {fullscreenSupported && (

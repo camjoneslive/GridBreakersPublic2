@@ -1,4 +1,5 @@
 import { SurfaceType, VehicleState } from './types';
+import { EngineInduction, INDUCTION_SPECS } from './vehicleConfig';
 
 function makeSoftClipCurve(amount: number): Float32Array<ArrayBuffer> {
   const n = 512;
@@ -7,31 +8,24 @@ function makeSoftClipCurve(amount: number): Float32Array<ArrayBuffer> {
   const k = Math.max(1, amount);
   for (let i = 0; i < n; i++) {
     const x = (i * 2) / n - 1;
-    // Smooth tanh-style exhaust warmth without harsh digital clipping
     curve[i] = Math.tanh(x * k) / Math.tanh(k);
   }
   return curve;
 }
 
 /**
- * Procedural Naturally Aspirated Free-Flowing Cross-Plane V8 Exhaust Synth.
- * Zero external audio files required; 100% offline-ready and mobile safe.
- *
- * Layers:
- * 1. Sub-order engine foundation (0.5x firing freq -> deep chesty V8 pulse)
- * 2. Cross-plane V8 combustion core (1.0x sawtooth + 1.5x rumble harmonic + 2.0x body)
- * 3. Midrange exhaust growl formant bandpass + gentle saturation WaveShaper
- * 4. High-RPM free-flowing exhaust harmonic roar
- * 5. Throttle-reactive induction / intake air layer
- * 6. Tire scrub, gravel/curb rumble & rain-water spray hiss (stereo blended)
- * Protected by a DynamicsCompressor limiter against clipping.
+ * Procedural Offline Web Audio Engine for VX-01:
+ * Supports three distinct, synchronized induction identities:
+ * 1. Naturally Aspirated V8: crisp cross-plane rumble & free-flowing 8,200 RPM scream
+ * 2. Twin-Turbo V8: rising exhaust-driven turbo spool whistle + genuine BOV/wastegate flutter on lift/shift
+ * 3. Supercharged V8: belt-driven positive-displacement gear whine tracking RPM directly
+ * Protected by a DynamicsCompressor safety limiter.
  */
 export class VehicleAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private engineBus: GainNode | null = null;
 
-  // V8 Oscillators & Shapers
   private subOsc: OscillatorNode | null = null;
   private combOscA: OscillatorNode | null = null;
   private combOscB: OscillatorNode | null = null;
@@ -48,18 +42,36 @@ export class VehicleAudio {
   private intakeGain: GainNode | null = null;
   private intakeFilter: BiquadFilterNode | null = null;
 
-  // Tire, surface & rain water spray loops
+  // Induction layers (mutually switched by EngineInduction config)
+  private turboWhistleOsc: OscillatorNode | null = null;
+  private turboWhistleGain: GainNode | null = null;
+  private turboAirGain: GainNode | null = null;
+  private turboAirFilter: BiquadFilterNode | null = null;
+
+  private scWhineOscA: OscillatorNode | null = null;
+  private scWhineOscB: OscillatorNode | null = null;
+  private scWhineGain: GainNode | null = null;
+  private scWhineFilter: BiquadFilterNode | null = null;
+
+  // Surface & rain water spray
   private screechGain: GainNode | null = null;
   private screechFilter: BiquadFilterNode | null = null;
   private tirePanner: StereoPannerNode | null = null;
   private waterGain: GainNode | null = null;
   private waterFilter: BiquadFilterNode | null = null;
 
+  private induction: EngineInduction = 'na';
   private muted = false;
   private initialized = false;
   private lastThrottle = 0;
+  private lastBoost = 0;
   private lastOverrunMs = 0;
+  private lastBovMs = 0;
   private lastShiftTimer = 0;
+
+  public setInduction(induction: EngineInduction): void {
+    this.induction = induction;
+  }
 
   public unlock(): void {
     if (this.initialized) {
@@ -76,7 +88,6 @@ export class VehicleAudio {
       const ctx = new AudioCtx();
       this.ctx = ctx;
 
-      // Safety limiter prevents digital clipping across phone speakers & headphones
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.value = -8;
       limiter.knee.value = 12;
@@ -90,18 +101,15 @@ export class VehicleAudio {
       master.connect(limiter);
       this.masterGain = master;
 
-      // Subtle exhaust stereo bus
       const engineBus = ctx.createGain();
       engineBus.gain.value = 0.0;
       engineBus.connect(master);
       this.engineBus = engineBus;
 
-      // Warm exhaust saturation shaper (gives free-flowing metallic grit!)
       const shaper = ctx.createWaveShaper();
       shaper.curve = makeSoftClipCurve(2.6);
       shaper.oversample = '2x';
 
-      // Rich low-mid exhaust resonance peak (~165 Hz chesty V8 punch)
       const bodyPeak = ctx.createBiquadFilter();
       bodyPeak.type = 'peaking';
       bodyPeak.frequency.value = 165;
@@ -109,14 +117,12 @@ export class VehicleAudio {
       bodyPeak.gain.value = 5.5;
       this.exhaustBodyPeak = bodyPeak;
 
-      // Main dynamic exhaust tone lowpass
       const exhaustLp = ctx.createBiquadFilter();
       exhaustLp.type = 'lowpass';
       exhaustLp.frequency.value = 460;
       exhaustLp.Q.value = 1.8;
       this.exhaustLp = exhaustLp;
 
-      // Midrange exhaust growl formant bandpass
       const growlFilter = ctx.createBiquadFilter();
       growlFilter.type = 'bandpass';
       growlFilter.frequency.value = 340;
@@ -134,7 +140,6 @@ export class VehicleAudio {
       growlFilter.connect(growlGain);
       growlGain.connect(engineBus);
 
-      // Layer 1: Low-frequency engine foundation (sub-harmonic crank throb)
       const subOsc = ctx.createOscillator();
       subOsc.type = 'sine';
       subOsc.frequency.value = 28;
@@ -145,7 +150,6 @@ export class VehicleAudio {
       this.subOsc = subOsc;
       this.subGain = subGain;
 
-      // Layer 2: Cross-plane V8 firing triad (1.0x primary, 1.5x uneven rumble, 2.0x body)
       const combOscA = ctx.createOscillator();
       combOscA.type = 'sawtooth';
       combOscA.frequency.value = 36;
@@ -156,7 +160,7 @@ export class VehicleAudio {
 
       const combOscB = ctx.createOscillator();
       combOscB.type = 'sawtooth';
-      combOscB.frequency.value = 54; // 1.5x cross-plane V8 lope interval
+      combOscB.frequency.value = 54;
       const gB = ctx.createGain();
       gB.gain.value = 0.34;
       combOscB.connect(gB);
@@ -164,7 +168,7 @@ export class VehicleAudio {
 
       const combOscC = ctx.createOscillator();
       combOscC.type = 'triangle';
-      combOscC.frequency.value = 72; // 2.0x exhaust pulse fundamental
+      combOscC.frequency.value = 72;
       const gC = ctx.createGain();
       gC.gain.value = 0.38;
       combOscC.connect(gC);
@@ -174,7 +178,6 @@ export class VehicleAudio {
       this.combOscB = combOscB;
       this.combOscC = combOscC;
 
-      // Layer 4: Upper harmonic free-flowing V8 roar (opens up high RPM)
       const harmOsc = ctx.createOscillator();
       harmOsc.type = 'sawtooth';
       harmOsc.frequency.value = 144;
@@ -190,7 +193,6 @@ export class VehicleAudio {
       this.harmOsc = harmOsc;
       this.harmGain = harmGain;
 
-      // Subtle idle lope modulation (gives organic burble at low RPM)
       const lopeLfo = ctx.createOscillator();
       lopeLfo.type = 'sine';
       lopeLfo.frequency.value = 8.2;
@@ -201,7 +203,7 @@ export class VehicleAudio {
       this.lopeLfo = lopeLfo;
       this.lopeDepth = lopeDepth;
 
-      // Shared seamless pink-tinted noise buffer for induction, rain water & tire scrub
+      // Shared seamless pink-tinted noise buffer
       const bufSize = ctx.sampleRate * 2;
       const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
       const data = noiseBuf.getChannelData(0);
@@ -214,7 +216,6 @@ export class VehicleAudio {
         data[i] = Math.max(-1, Math.min(1, (b0 + b1 + white * 0.25) * 1.4));
       }
 
-      // Layer 5: Throttle-responsive intake / induction air rush
       const intakeSrc = ctx.createBufferSource();
       intakeSrc.buffer = noiseBuf;
       intakeSrc.loop = true;
@@ -230,7 +231,55 @@ export class VehicleAudio {
       this.intakeFilter = intakeFilter;
       this.intakeGain = intakeGain;
 
-      // Layer 6a: Tire scrub / gravel / curb rumble with gentle lateral stereo pan
+      // Twin-Turbo spool whistle + high-pressure compressor whoosh
+      const turboWhistleOsc = ctx.createOscillator();
+      turboWhistleOsc.type = 'sine';
+      turboWhistleOsc.frequency.value = 1800;
+      const turboWhistleGain = ctx.createGain();
+      turboWhistleGain.gain.value = 0;
+      turboWhistleOsc.connect(turboWhistleGain);
+      turboWhistleGain.connect(engineBus);
+      this.turboWhistleOsc = turboWhistleOsc;
+      this.turboWhistleGain = turboWhistleGain;
+
+      const turboAirSrc = ctx.createBufferSource();
+      turboAirSrc.buffer = noiseBuf;
+      turboAirSrc.loop = true;
+      const turboAirFilter = ctx.createBiquadFilter();
+      turboAirFilter.type = 'bandpass';
+      turboAirFilter.frequency.value = 2600;
+      turboAirFilter.Q.value = 3.2;
+      const turboAirGain = ctx.createGain();
+      turboAirGain.gain.value = 0;
+      turboAirSrc.connect(turboAirFilter);
+      turboAirFilter.connect(turboAirGain);
+      turboAirGain.connect(engineBus);
+      this.turboAirFilter = turboAirFilter;
+      this.turboAirGain = turboAirGain;
+
+      // Supercharger belt-driven mechanical whine (two detuned gear harmonics)
+      const scWhineOscA = ctx.createOscillator();
+      scWhineOscA.type = 'sawtooth';
+      scWhineOscA.frequency.value = 920;
+      const scWhineOscB = ctx.createOscillator();
+      scWhineOscB.type = 'triangle';
+      scWhineOscB.frequency.value = 1380;
+      const scWhineFilter = ctx.createBiquadFilter();
+      scWhineFilter.type = 'bandpass';
+      scWhineFilter.frequency.value = 1400;
+      scWhineFilter.Q.value = 2.8;
+      const scWhineGain = ctx.createGain();
+      scWhineGain.gain.value = 0;
+      scWhineOscA.connect(scWhineFilter);
+      scWhineOscB.connect(scWhineFilter);
+      scWhineFilter.connect(scWhineGain);
+      scWhineGain.connect(engineBus);
+      this.scWhineOscA = scWhineOscA;
+      this.scWhineOscB = scWhineOscB;
+      this.scWhineFilter = scWhineFilter;
+      this.scWhineGain = scWhineGain;
+
+      // Tire scrub / gravel / curb rumble with gentle lateral stereo pan
       const screechSrc = ctx.createBufferSource();
       screechSrc.buffer = noiseBuf;
       screechSrc.loop = true;
@@ -253,7 +302,7 @@ export class VehicleAudio {
       this.screechGain = screechGain;
       this.tirePanner = tirePanner;
 
-      // Layer 6b: Wet asphalt rain tire-water interaction hiss
+      // Rain / wet asphalt spray hiss
       const waterSrc = ctx.createBufferSource();
       waterSrc.buffer = noiseBuf;
       waterSrc.loop = true;
@@ -276,6 +325,10 @@ export class VehicleAudio {
       harmOsc.start();
       lopeLfo.start();
       intakeSrc.start();
+      turboWhistleOsc.start();
+      turboAirSrc.start();
+      scWhineOscA.start();
+      scWhineOscB.start();
       screechSrc.start();
       waterSrc.start();
 
@@ -300,7 +353,6 @@ export class VehicleAudio {
     this.waterGain.gain.setTargetAtTime(0, t, 0.045);
   }
 
-  /** Occasional subtle exhaust overrun burble when lifting off throttle at high RPM. */
   private triggerOverrunBurble(intensity: number): void {
     if (!this.ctx || !this.engineBus || this.muted) return;
     const nowMs = performance.now();
@@ -326,6 +378,35 @@ export class VehicleAudio {
     osc.stop(t + 0.12);
   }
 
+  /** Distinct Twin-Turbo blow-off / wastegate flutter fired only on throttle lift or upshift under real boost. */
+  private triggerBlowOffValve(boostNorm: number): void {
+    if (!this.ctx || !this.masterGain || this.muted || boostNorm < 0.25) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastBovMs < 480) return;
+    this.lastBovMs = nowMs;
+
+    const t = this.ctx.currentTime;
+    // 3 quick decaying flutter chirps (classic twin-turbo stututu)
+    const pulses = [0, 0.075, 0.145];
+    for (let i = 0; i < pulses.length; i++) {
+      const start = t + pulses[i];
+      const dur = 0.065;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(2700 - i * 320, start);
+      osc.frequency.exponentialRampToValueAtTime(1250 - i * 160, start + dur);
+      const amp = Math.min(0.16, (0.08 + boostNorm * 0.12) * (1 - i * 0.28));
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(amp, start + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + dur + 0.01);
+    }
+  }
+
   public update(vehicle: VehicleState, active: boolean): void {
     if (
       !this.initialized ||
@@ -348,7 +429,15 @@ export class VehicleAudio {
       !this.screechGain ||
       !this.screechFilter ||
       !this.waterGain ||
-      !this.waterFilter
+      !this.waterFilter ||
+      !this.turboWhistleOsc ||
+      !this.turboWhistleGain ||
+      !this.turboAirFilter ||
+      !this.turboAirGain ||
+      !this.scWhineOscA ||
+      !this.scWhineOscB ||
+      !this.scWhineFilter ||
+      !this.scWhineGain
     ) {
       return;
     }
@@ -358,32 +447,37 @@ export class VehicleAudio {
       this.engineBus.gain.setTargetAtTime(0, t, 0.06);
       this.screechGain.gain.setTargetAtTime(0, t, 0.06);
       this.waterGain.gain.setTargetAtTime(0, t, 0.06);
+      this.turboWhistleGain.gain.setTargetAtTime(0, t, 0.04);
+      this.turboAirGain.gain.setTargetAtTime(0, t, 0.04);
+      this.scWhineGain.gain.setTargetAtTime(0, t, 0.04);
       return;
     }
 
-    // Real V8 fundamental derived directly from simulated RPM (cross-plane 4-stroke)
     const rpmClamped = Math.max(950, Math.min(8200, vehicle.rpm));
     const rpmNorm = (rpmClamped - 950) / 7250;
     const throttle = vehicle.throttleApplied;
+    const spec = INDUCTION_SPECS[this.induction];
+    const boostNorm = spec.maxBoostBar > 0 ? Math.min(1, vehicle.boostBar / spec.maxBoostBar) : 0;
 
-    // Firing frequency scales authentically from ~34 Hz idle rumble up to ~195 Hz redline roar
-    const coreFreq = 34 + Math.pow(rpmNorm, 1.04) * 158;
+    // Slight induction character differentiation in exhaust pitch/timbre
+    const baseFreqMult = this.induction === 'turbo' ? 0.94 : this.induction === 'supercharged' ? 1.03 : 1.0;
+    const coreFreq = (34 + Math.pow(rpmNorm, 1.04) * 158) * baseFreqMult;
     const idleFactor = Math.max(0, 1 - rpmNorm * 3.8);
-
-    // Subtle rev limiter shimmer right at max RPM
     const limiterHit = rpmClamped > 7920 && throttle > 0.7 ? (Math.sin(t * 95) > 0 ? 0.55 : 1.0) : 1.0;
 
-    // Real gear-shift ignition-cut dip on upshift / subtle rev-match blip on downshift
     let shiftGainMult = 1.0;
     let shiftFreqBoost = 1.0;
     if (vehicle.shiftTimer > 0) {
       if (vehicle.shiftDir === 1) {
-        shiftGainMult = 0.42; // brief free-flowing upshift bark cut
+        shiftGainMult = 0.42;
+        if (this.induction === 'turbo' && this.lastShiftTimer === 0 && boostNorm > 0.25) {
+          this.triggerBlowOffValve(boostNorm);
+        }
       } else if (vehicle.shiftDir === -1) {
-        shiftFreqBoost = 1.08; // rev-matched downshift blip
+        shiftFreqBoost = 1.08;
       }
     } else if (this.lastShiftTimer > 0 && vehicle.shiftDir === 0) {
-      shiftGainMult = 1.08; // crisp post-shift exhaust snap-back
+      shiftGainMult = 1.08;
     }
     this.lastShiftTimer = vehicle.shiftTimer;
 
@@ -393,42 +487,70 @@ export class VehicleAudio {
     this.combOscC.frequency.setTargetAtTime(coreFreq * 2.005 * shiftFreqBoost, t, 0.022);
     this.harmOsc.frequency.setTargetAtTime(coreFreq * 3.98 * shiftFreqBoost, t, 0.022);
 
-    // Organic idle lope pulses slow & deepen at idle, vanish smoothly above ~2,600 RPM
     this.lopeLfo.frequency.setTargetAtTime(7.2 + rpmNorm * 8, t, 0.06);
     this.lopeDepth.gain.setTargetAtTime(0.11 * idleFactor + 0.015, t, 0.05);
 
-    // Dynamic tone shaping: deep chesty idle -> growling midrange -> aggressive open-pipe scream
-    const lpCutoff = 260 + rpmNorm * 1450 + throttle * 680;
-    const growlFreq = 220 + rpmNorm * 880 + throttle * 240;
+    const lpCutoff =
+      (this.induction === 'turbo' ? 230 : 260) +
+      rpmNorm * (this.induction === 'na' ? 1580 : 1320) +
+      throttle * 680 +
+      boostNorm * 320;
     this.exhaustLp.frequency.setTargetAtTime(lpCutoff, t, 0.035);
-    this.growlFilter.frequency.setTargetAtTime(growlFreq, t, 0.035);
+    this.growlFilter.frequency.setTargetAtTime(220 + rpmNorm * 880 + throttle * 240, t, 0.035);
     this.exhaustBodyPeak.frequency.setTargetAtTime(135 + rpmNorm * 130, t, 0.04);
 
-    // Layer gains balance load, throttle deceleration, and RPM roar
-    this.subGain.gain.setTargetAtTime(0.46 - rpmNorm * 0.14 + throttle * 0.12, t, 0.04);
+    this.subGain.gain.setTargetAtTime(0.46 - rpmNorm * 0.14 + throttle * 0.12 + (this.induction === 'turbo' ? 0.08 : 0), t, 0.04);
     this.harmGain.gain.setTargetAtTime(
-      Math.max(0.015, Math.pow(rpmNorm, 1.8) * (0.14 + throttle * 0.22)),
+      Math.max(0.015, Math.pow(rpmNorm, 1.8) * (this.induction === 'na' ? 0.18 + throttle * 0.25 : 0.11 + throttle * 0.18)),
       t,
       0.035,
     );
 
-    // Intake air rush responds immediately to pedal stomp
     this.intakeFilter.frequency.setTargetAtTime(480 + rpmNorm * 1400, t, 0.04);
     this.intakeGain.gain.setTargetAtTime(0.015 + throttle * (0.06 + rpmNorm * 0.14), t, 0.03);
 
-    // Overall engine bus level (smooth deceleration rumble, never silent on lift-off!)
+    // Distinct Twin-Turbo spool whistle + rush (silent in NA / SC)
+    if (this.induction === 'turbo') {
+      this.turboWhistleOsc.frequency.setTargetAtTime(1450 + boostNorm * 3400, t, 0.04);
+      this.turboWhistleGain.gain.setTargetAtTime(boostNorm * 0.095, t, 0.04);
+      this.turboAirFilter.frequency.setTargetAtTime(2200 + boostNorm * 2400, t, 0.04);
+      this.turboAirGain.gain.setTargetAtTime(boostNorm * (0.06 + throttle * 0.11), t, 0.04);
+    } else {
+      this.turboWhistleGain.gain.setTargetAtTime(0, t, 0.05);
+      this.turboAirGain.gain.setTargetAtTime(0, t, 0.05);
+    }
+
+    // Distinct Supercharger belt-driven mechanical whine (silent in NA / Turbo)
+    if (this.induction === 'supercharged') {
+      const whineBase = 620 + rpmNorm * 2350;
+      this.scWhineOscA.frequency.setTargetAtTime(whineBase, t, 0.025);
+      this.scWhineOscB.frequency.setTargetAtTime(whineBase * 1.49, t, 0.025);
+      this.scWhineFilter.frequency.setTargetAtTime(whineBase * 1.25, t, 0.03);
+      this.scWhineGain.gain.setTargetAtTime(0.018 + rpmNorm * (0.055 + throttle * 0.085), t, 0.03);
+    } else {
+      this.scWhineGain.gain.setTargetAtTime(0, t, 0.05);
+    }
+
     const targetBus = (0.14 + rpmNorm * 0.22 + throttle * 0.18) * shiftGainMult * limiterHit;
     this.engineBus.gain.setTargetAtTime(targetBus, t, 0.028);
 
-    // Subtle occasional overrun burble ONLY on quick lift-off from high RPM & load
-    if (this.lastThrottle - throttle > 0.35 && rpmNorm > 0.42 && vehicle.speedAbs > 10) {
+    // Real lift-off overrun burble & Twin-Turbo BOV flutter
+    if (this.lastThrottle - throttle > 0.35 && rpmNorm > 0.40 && vehicle.speedAbs > 9) {
       this.triggerOverrunBurble(rpmNorm);
+      if (this.induction === 'turbo' && this.lastBoost > 0.3) {
+        this.triggerBlowOffValve(Math.min(1, this.lastBoost / Math.max(0.1, spec.maxBoostBar)));
+      }
     }
     this.lastThrottle = throttle;
+    this.lastBoost = vehicle.boostBar;
 
-    // Surface, tire scrub & rain-water spray audio
+    // Tire scrub / offroad terrain / rain spray
     const isOffroad =
-      vehicle.surface === SurfaceType.Gravel || vehicle.surface === SurfaceType.Grass;
+      vehicle.surface === SurfaceType.Gravel ||
+      vehicle.surface === SurfaceType.Grass ||
+      vehicle.surface === SurfaceType.Sand ||
+      vehicle.surface === SurfaceType.Mud ||
+      vehicle.surface === SurfaceType.Snow;
     const isCurb = vehicle.surface === SurfaceType.Curb && vehicle.speedAbs > 6;
     const onWetPavement =
       vehicle.surface === SurfaceType.Asphalt ||
@@ -436,12 +558,25 @@ export class VehicleAudio {
       vehicle.surface === SurfaceType.Curb;
 
     if (this.tirePanner) {
-      const pan = Math.max(-0.55, Math.min(0.55, vehicle.lateralSpeed * 0.06));
-      this.tirePanner.pan.setTargetAtTime(pan, t, 0.06);
+      this.tirePanner.pan.setTargetAtTime(
+        Math.max(-0.55, Math.min(0.55, vehicle.lateralSpeed * 0.06)),
+        t,
+        0.06,
+      );
+    }
+
+    if (vehicle.isAirborne) {
+      this.screechGain.gain.setTargetAtTime(0, t, 0.04);
+      this.waterGain.gain.setTargetAtTime(0, t, 0.05);
+      return;
     }
 
     if (isOffroad && vehicle.speedAbs > 4) {
-      this.screechFilter.frequency.setTargetAtTime(240, t, 0.05);
+      this.screechFilter.frequency.setTargetAtTime(
+        vehicle.surface === SurfaceType.Mud ? 185 : vehicle.surface === SurfaceType.Snow ? 520 : 250,
+        t,
+        0.05,
+      );
       this.screechFilter.Q.setTargetAtTime(1.1, t, 0.05);
       this.screechGain.gain.setTargetAtTime(Math.min(0.18, vehicle.speedAbs / 110), t, 0.05);
     } else if (isCurb) {
@@ -456,7 +591,6 @@ export class VehicleAudio {
       this.screechGain.gain.setTargetAtTime(0, t, 0.06);
     }
 
-    // Subtle rain tire-water hiss scales naturally with speed on wet urban tarmac
     if (onWetPavement && vehicle.speedAbs > 5) {
       const spdNorm = Math.min(1, vehicle.speedAbs / 60);
       this.waterFilter.frequency.setTargetAtTime(1600 + spdNorm * 1400, t, 0.08);
@@ -464,6 +598,46 @@ export class VehicleAudio {
     } else {
       this.waterGain.gain.setTargetAtTime(0, t, 0.08);
     }
+  }
+
+  public playBoostWhoosh(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180, t);
+    osc.frequency.exponentialRampToValueAtTime(640, t + 0.25);
+    osc.frequency.exponentialRampToValueAtTime(220, t + 0.55);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.18, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.58);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1200, t);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.6);
+  }
+
+  public playTransformSweep(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, t);
+    osc.frequency.exponentialRampToValueAtTime(420, t + 0.65);
+    osc.frequency.exponentialRampToValueAtTime(160, t + 1.2);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.15);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.25);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 1.28);
   }
 
   public playImpact(intensity: number): void {

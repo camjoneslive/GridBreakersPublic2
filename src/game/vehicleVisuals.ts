@@ -2,10 +2,18 @@ import * as THREE from 'three';
 import { VEHICLE_SPECS } from './physics';
 import { ProceduralTextureSet } from './textures';
 import { VehicleState } from './types';
+import {
+  DEFAULT_VEHICLE_CONFIG,
+  resolveCaliperOption,
+  resolveLightAccentOption,
+  resolvePaintOption,
+  resolveWheelOption,
+  VehicleConfig,
+} from './vehicleConfig';
 
 export interface VehicleRig {
-  root: THREE.Group; // Positioned at world (x, 0, z), rotated by -heading around Y
-  chassis: THREE.Group; // Suspended sprung mass (pitch, roll, heave)
+  root: THREE.Group; // Positioned at world (x, y, z), rotated by heading/visualPitch/visualRoll
+  chassis: THREE.Group; // Suspended sprung mass (pitch, roll, heave, rideHeightOffset)
   wheelPivots: THREE.Group[]; // [FL, FR, RL, RR] positioned & steered
   wheelSpinGroups: THREE.Group[]; // [FL, FR, RL, RR] rotated around local Z (spin)
   steeringWheel: THREE.Group;
@@ -15,6 +23,8 @@ export interface VehicleRig {
   cockpitHoodAnchor: THREE.Object3D;
   contactShadow: THREE.Mesh;
   setCockpitView: (isCockpit: boolean) => void;
+  setEngineBayOpen: (open: boolean) => void;
+  applyConfig: (config: VehicleConfig) => void;
   update: (state: VehicleState) => void;
   dispose: () => void;
 }
@@ -28,8 +38,10 @@ export interface VehicleRig {
 export function createVehicleRig(
   textures: ProceduralTextureSet,
   isSoftwareGl: boolean,
+  initialConfig: VehicleConfig = DEFAULT_VEHICLE_CONFIG,
 ): VehicleRig {
   const root = new THREE.Group();
+  root.rotation.order = 'YXZ';
   const chassis = new THREE.Group();
   root.add(chassis);
 
@@ -80,13 +92,24 @@ export function createVehicleRig(
     }),
   );
 
-  // Signature VX-01 racing crimson lower-body accent & brake calipers
+  // Signature VX-01 crimson lower-body accent (independent from caliper accent customization!)
   const redAccentMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xe61e2a,
       metalness: 0.42,
       roughness: 0.24,
       clearcoat: 0.85,
+      clearcoatRoughness: 0.1,
+    }),
+  );
+
+  // Dedicated customizable brake caliper & center-lock nut material
+  const caliperMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe61e2a,
+      metalness: 0.46,
+      roughness: 0.22,
+      clearcoat: 0.88,
       clearcoatRoughness: 0.1,
     }),
   );
@@ -627,7 +650,7 @@ export function createVehicleRig(
     exteriorOnlyGroup.add(sideGlass);
   }
 
-  // Subtle visible mid-mounted V8 intake plenum + red valve covers + strut X-brace under rear louver glass!
+  // Mid-mounted V8 engine bay with swappable NA / Twin-Turbo / Supercharged induction hardware!
   const engineBlock = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.76, 0.16, 0.52)),
     titaniumMat,
@@ -643,7 +666,162 @@ export function createVehicleRig(
     exteriorOnlyGroup.add(valveCover);
   }
 
-  // Rear fastback louvered engine bay glass
+  // Naturally Aspirated V8 individual velocity-stack intake plenum
+  const naGroup = new THREE.Group();
+  const naPlenum = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.58, 0.08, 0.24)),
+    carbonMat,
+  );
+  naPlenum.position.set(-1.18, 1.035, 0);
+  naGroup.add(naPlenum);
+  const stackGeo = trackGeo(new THREE.CylinderGeometry(0.028, 0.032, 0.055, 10));
+  for (let i = 0; i < 4; i++) {
+    for (const side of [-0.075, 0.075]) {
+      const stack = new THREE.Mesh(stackGeo, titaniumMat);
+      stack.position.set(-1.37 + i * 0.125, 1.085, side);
+      naGroup.add(stack);
+    }
+  }
+  exteriorOnlyGroup.add(naGroup);
+
+  // Twin-Turbo V8 visible hardware: twin snails, exhaust manifolds, charge pipes & glowing hot sides
+  const turboGroup = new THREE.Group();
+  const turboHotMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x8f6b56,
+      emissive: 0xff4500,
+      emissiveIntensity: 0.0,
+      metalness: 0.86,
+      roughness: 0.30,
+    }),
+  );
+  const turboHousingGeo = trackGeo(new THREE.TorusGeometry(0.072, 0.036, 10, 18));
+  const turboCenterGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 0.11, 12));
+  turboCenterGeo.rotateZ(Math.PI / 2);
+  const pipeGeo = trackGeo(new THREE.CylinderGeometry(0.024, 0.024, 0.50, 10));
+  pipeGeo.rotateZ(Math.PI / 2);
+  const turboWheelGeo = trackGeo(new THREE.CylinderGeometry(0.034, 0.034, 0.02, 10));
+  turboWheelGeo.rotateZ(Math.PI / 2);
+  const turboImpellers: THREE.Mesh[] = [];
+
+  for (const side of [-1, 1]) {
+    // Compressor cold housing (polished aluminum)
+    const comp = new THREE.Mesh(turboHousingGeo, titaniumMat);
+    comp.position.set(-1.50, 1.03, side * 0.28);
+    comp.rotation.y = Math.PI / 2;
+    turboGroup.add(comp);
+
+    // Exhaust turbine hot housing (subtle heat glow under high boost!)
+    const hot = new THREE.Mesh(turboHousingGeo, turboHotMat);
+    hot.position.set(-1.59, 1.03, side * 0.28);
+    hot.rotation.y = Math.PI / 2;
+    turboGroup.add(hot);
+
+    // Center cartridge
+    const cart = new THREE.Mesh(turboCenterGeo, rimGunmetalMat);
+    cart.position.set(-1.545, 1.03, side * 0.28);
+    turboGroup.add(cart);
+
+    // Spinning compressor intake wheel
+    const imp = new THREE.Mesh(turboWheelGeo, caliperMat);
+    imp.position.set(-1.46, 1.03, side * 0.28);
+    turboGroup.add(imp);
+    turboImpellers.push(imp);
+
+    // Stainless charge pipe routing cleanly forward into intercooler plenum
+    const pipe = new THREE.Mesh(pipeGeo, titaniumMat);
+    pipe.position.set(-1.24, 1.07, side * 0.21);
+    pipe.rotation.y = side * 0.22;
+    turboGroup.add(pipe);
+  }
+  const intercooler = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.24, 0.09, 0.44)),
+    rimGunmetalMat,
+  );
+  intercooler.position.set(-0.98, 1.06, 0);
+  turboGroup.add(intercooler);
+  // Subtle gold heat-shield foil strip behind rear turbos
+  const heatShield = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.03, 0.14, 0.72)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xd4a020, metalness: 0.92, roughness: 0.26 })),
+  );
+  heatShield.position.set(-1.69, 1.01, 0);
+  turboGroup.add(heatShield);
+  turboGroup.visible = false;
+  exteriorOnlyGroup.add(turboGroup);
+
+  // Supercharged V8 visible hardware: billet positive-displacement blower, snout, ribbed belt & spinning pulley
+  const superchargerGroup = new THREE.Group();
+  const scHousing = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.62, 0.15, 0.30)),
+    titaniumMat,
+  );
+  scHousing.position.set(-1.16, 1.08, 0);
+  superchargerGroup.add(scHousing);
+  for (const ry of [-0.09, 0, 0.09]) {
+    const fin = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.58, 0.025, 0.025)),
+      rimGunmetalMat,
+    );
+    fin.position.set(-1.16, 1.165, ry);
+    superchargerGroup.add(fin);
+  }
+  const scScoop = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.24, 0.075, 0.24)),
+    carbonMat,
+  );
+  scScoop.position.set(-0.96, 1.18, 0);
+  superchargerGroup.add(scScoop);
+  const scIntakeMouth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.04, 0.052, 0.20)),
+    redAccentMat,
+  );
+  scIntakeMouth.position.set(-0.84, 1.18, 0);
+  superchargerGroup.add(scIntakeMouth);
+  const scPulleyGeo = trackGeo(new THREE.CylinderGeometry(0.048, 0.048, 0.045, 14));
+  scPulleyGeo.rotateZ(Math.PI / 2);
+  const scPulley = new THREE.Mesh(scPulleyGeo, caliperMat);
+  scPulley.position.set(-0.79, 1.07, 0);
+  superchargerGroup.add(scPulley);
+  const scBelt = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.032, 0.18, 0.036)),
+    darkRecessMat,
+  );
+  scBelt.position.set(-0.79, 0.98, 0);
+  superchargerGroup.add(scBelt);
+  superchargerGroup.visible = false;
+  exteriorOnlyGroup.add(superchargerGroup);
+
+  // SHIFT Terrain Adaptation Armor Group (underbody skid plate + amber off-road roof/bumper rally pods)
+  const terrainArmorGroup = new THREE.Group();
+  const skidPlate = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.85, 0.045, 1.38)),
+    titaniumMat,
+  );
+  skidPlate.position.set(1.92, 0.17, 0);
+  skidPlate.rotation.z = 0.22;
+  terrainArmorGroup.add(skidPlate);
+
+  const rallyLightMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff3c4,
+      emissive: 0xffb324,
+      emissiveIntensity: 2.2,
+      roughness: 0.12,
+    }),
+  );
+  for (const lz of [-0.36, -0.12, 0.12, 0.36]) {
+    const pod = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.07, 0.11)), carbonMat);
+    pod.position.set(-0.18, 1.305, lz);
+    terrainArmorGroup.add(pod);
+    const lens = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.025, 0.05, 0.085)), rallyLightMat);
+    lens.position.set(-0.12, 1.305, lz);
+    terrainArmorGroup.add(lens);
+  }
+  terrainArmorGroup.visible = false;
+  exteriorOnlyGroup.add(terrainArmorGroup);
+
+  // Rear fastback louvered engine bay glass (opens smoothly in Garage Engine preset!)
   const rearGlass = new THREE.Mesh(
     trackGeo(new THREE.PlaneGeometry(0.98, 1.08)),
     glassMat,
@@ -986,8 +1164,8 @@ export function createVehicleRig(
     const pivot = new THREE.Group();
     pivot.position.set(wx, wheelR, wz);
 
-    // Non-spinning oversized crimson brake caliper mounted cleanly on hub pivot
-    const cal = new THREE.Mesh(calGeo, redAccentMat);
+    // Non-spinning oversized customizable brake caliper mounted cleanly on hub pivot
+    const cal = new THREE.Mesh(calGeo, caliperMat);
     cal.position.set(isFront ? -0.125 : 0.125, 0.035, sideSign * (tireW * 0.34));
     pivot.add(cal);
 
@@ -1039,8 +1217,8 @@ export function createVehicleRig(
     hub.position.z = outerFaceZ - sideSign * 0.01;
     spinGroup.add(hub);
 
-    // Signature anodized red center-lock hub nut
-    const nut = new THREE.Mesh(centerNutGeo, redAccentMat);
+    // Signature anodized center-lock hub nut (matches caliper accent!)
+    const nut = new THREE.Mesh(centerNutGeo, caliperMat);
     nut.position.z = outerFaceZ + sideSign * 0.008;
     spinGroup.add(nut);
 
@@ -1073,32 +1251,85 @@ export function createVehicleRig(
   const setCockpitView = (isCockpit: boolean) => {
     exteriorOnlyGroup.visible = !isCockpit;
     cockpitWindshield.visible = isCockpit;
-    // Slight adjustment keeps steering wheel crisp without interfering with third-person look
     steeringWheel.visible = true;
   };
 
+  let engineBayOpenTarget = false;
+  let engineBayOpen = 0;
+  const setEngineBayOpen = (open: boolean) => {
+    engineBayOpenTarget = open;
+  };
+
+  const applyConfig = (config: VehicleConfig) => {
+    const paint = resolvePaintOption(config.paintId);
+    electricBlueMat.color.setHex(paint.hex);
+    electricBlueMat.metalness = paint.metalness;
+    electricBlueMat.roughness = paint.roughness;
+    electricBlueMat.clearcoat = paint.clearcoat;
+    deepBlueMat.color.setHex(paint.deepHex);
+
+    const wheel = resolveWheelOption(config.wheelId);
+    rimGunmetalMat.color.setHex(wheel.hex);
+    rimLipMat.color.setHex(wheel.lipHex);
+
+    const caliper = resolveCaliperOption(config.caliperId);
+    caliperMat.color.setHex(caliper.hex);
+
+    const light = resolveLightAccentOption(config.lightAccentId);
+    headLightMat.color.setHex(light.headHex);
+    headLightMat.emissive.setHex(light.headEmissive);
+    beamMat.color.setHex(light.headEmissive);
+
+    naGroup.visible = config.induction === 'na';
+    turboGroup.visible = config.induction === 'turbo';
+    superchargerGroup.visible = config.induction === 'supercharged';
+  };
+  applyConfig(initialConfig);
+
   let smoothWingAngle = 0.14;
+  let pulleySpin = 0;
   const update = (state: VehicleState) => {
     root.position.set(state.x, state.y, state.z);
-    root.rotation.y = -state.heading;
+    root.rotation.set(state.visualRoll, -state.heading, state.visualPitch);
 
-    chassis.position.y = state.heave;
+    // Ride height lift during SHIFT terrain transformations
+    const lift = state.rideHeightOffset;
+    chassis.position.y = state.heave + lift;
     chassis.rotation.z = state.pitch;
     chassis.rotation.x = state.roll;
 
+    const tireScale = 1 + state.terrainVisualBlend * 0.10;
+    const widthScale = 1 + state.terrainVisualBlend * 0.18;
     for (let i = 0; i < 4; i++) {
       const pivot = wheelPivots[i];
-      pivot.position.y = wheelR + state.wheelCompression[i] * 0.4;
+      pivot.position.y = wheelR * tireScale + state.wheelCompression[i] * 0.4;
+      pivot.scale.set(tireScale, tireScale, widthScale);
       if (i < 2) {
         pivot.rotation.y = -state.steerAngle;
       }
       wheelSpinGroups[i].rotation.z = -state.wheelSpin;
     }
 
-    // Steering wheel rotates in cockpit proportionally to front steering angle
+    // Show rugged underbody skid plate & amber rally roof pods when adapted for off-road terrains
+    terrainArmorGroup.visible = state.terrainVisualBlend > 0.15;
+
+    // Animate rear louvered engine hatch gently in Garage Engine View
+    const targetOpen = engineBayOpenTarget ? 1 : 0;
+    engineBayOpen += (targetOpen - engineBayOpen) * 0.14;
+    rearGlass.position.y = 1.08 + engineBayOpen * 0.24;
+    rearGlass.rotation.x = -1.24 - engineBayOpen * 0.42;
+
+    // Animate spinning supercharger pulley / twin-turbo compressor impellers + boost heat glow!
+    const rpmNorm = Math.max(0, Math.min(1, (state.rpm - 950) / 7250));
+    pulleySpin += 0.08 + rpmNorm * 0.45 + state.boostBar * 0.3;
+    scPulley.rotation.x = pulleySpin;
+    for (const imp of turboImpellers) {
+      imp.rotation.x = pulleySpin * 1.6;
+    }
+    turboHotMat.emissiveIntensity = Math.min(2.2, Math.max(0, (state.boostBar - 0.45) * 1.9));
+
     steeringWheel.rotation.x = state.steerAngle * 2.25;
 
-    // Active rear wing tilts into airbrake angle under hard braking at speed, flattens at top speed
     const targetWing =
       state.isBraking && state.speedAbs > 14
         ? 0.36
@@ -1108,7 +1339,6 @@ export function createVehicleRig(
     smoothWingAngle += (targetWing - smoothWingAngle) * 0.12;
     wingAssembly.rotation.z = smoothWingAngle;
 
-    // Functional brake, reverse, and high-RPM exhaust glow feedback
     brakeLightMat.emissiveIntensity = state.isBraking ? 4.8 : 0.95;
     reverseLightMat.emissiveIntensity = state.isReversing ? 3.0 : 0.0;
     const highRpmBoost =
@@ -1116,6 +1346,9 @@ export function createVehicleRig(
         ? Math.min(0.9, (state.rpm - 6500) / 1400)
         : 0;
     exhaustGlowMat.opacity = highRpmBoost;
+
+    // Fade ground contact shadow gracefully when airborne on Stunt ramps
+    shadowMat.opacity = Math.max(0, 0.68 - Math.min(0.68, Math.max(0, state.y) * 0.08));
   };
 
   return {
@@ -1130,6 +1363,8 @@ export function createVehicleRig(
     cockpitHoodAnchor,
     contactShadow,
     setCockpitView,
+    setEngineBayOpen,
+    applyConfig,
     update,
     dispose: () => {
       for (const d of disposables) d.dispose();

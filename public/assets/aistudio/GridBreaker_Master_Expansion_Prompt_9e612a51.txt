@@ -1,0 +1,621 @@
+GRIDBREAKER: VELOCITY — MASTER EXPANSION PROMPT OPERATION: BUTTERFLOW +
+SHIFT + STUNT WORLDS + VX-01 GARAGE For Google AI Studio Repository:
+https://github.com/camjoneslive/GridBreakers Project: GRIDBREAKER:
+VELOCITY
+
+============================================================ MISSION
+============================================================
+
+Upgrade the existing GRIDBREAKER: VELOCITY project into a polished,
+expandable arcade racing experience while preserving the working game.
+This is one coordinated implementation operation, but it MUST be
+executed in carefully ordered, testable stages. Do not perform a
+destructive rewrite or replace functioning systems just to fit the new
+architecture.
+
+The current game already has a playable nighttime urban circuit,
+rain/wet-road visuals, vehicle audio, chase camera, HUD, mobile
+controls, desktop controls, and existing game modes. Preserve and
+improve these foundations.
+
+The user wants: 1. A stable, smooth frame rate and elimination of
+visible third-person camera stutter. 2. Dual-thumb analog mobile
+controls. 3. Multiple terrain environments with believable 8–15 second
+cinematic vehicle transformations. 4. A miniature toy-scale stunt
+universe with loops, corkscrews, jumps, spins, boosts, dinosaurs, space
+and other imaginative worlds. 5. A dedicated interactive 3D vehicle
+viewer/garage. 6. A real mechanical turbocharger or supercharger
+upgrade, including correct visual installation, performance behavior and
+distinct V8 audio. 7. More impressive visuals using effective techniques
+without making the game unplayable on mobile.
+
+Do not remove or regress existing features. First inspect the complete
+repository and understand its actual architecture, dependencies,
+rendering pipeline, physics, input, audio, state management, scene
+lifecycle, and current tests. Adapt all implementation details to the
+code that actually exists. Do not assume file names or APIs that are not
+present.
+
+============================================================
+NON-NEGOTIABLE RULES
+============================================================
+
+-   Preserve existing gameplay, Free Drive, Time Trial, track,
+    checkpoints, lap timing, best-lap persistence, camera switching,
+    pause/restart, audio controls, graphics settings, HUD, desktop
+    keyboard controls, and existing vehicle physics.
+-   Keep the current NIGHTFALL city circuit as the flagship existing
+    experience.
+-   Add new modes and systems modularly. Do not replace the original
+    circuit with a new environment.
+-   Keep the existing VX-01 recognizable. Preserve its signature blue
+    identity, lighting signatures, front/rear design language and
+    cockpit identity across variants.
+-   Do not use static images as substitutes for actual 3D vehicle models
+    or interactive 3D environments.
+-   Do not fake mechanical upgrades by changing only a label, sound, or
+    cosmetic mesh. Visual, audio and performance behavior must agree.
+-   No placeholder buttons, dead controls, fake features, or claims that
+    functionality is complete when it is not.
+-   No external asset dependency that can silently fail at runtime.
+    Prefer existing assets, procedural generation, or properly
+    bundled/licensed assets.
+-   Do not introduce large dependencies without proving they are needed.
+-   Respect mobile hardware, especially lower-powered Android phones.
+    Use adaptive quality and scalable effects.
+-   Maintain graceful fallbacks when browser APIs such as fullscreen,
+    orientation lock, WebGL extensions, or high-end rendering features
+    are unavailable.
+-   Do not break save data. Migrate persistence schemas safely if
+    required.
+-   Avoid unnecessary allocations, object creation, shader compilation,
+    texture generation, or expensive calculations in the per-frame loop.
+-   Keep code modular, typed, readable and maintainable.
+-   Do not claim tests, builds, device performance or visual results
+    were verified unless actually executed and observed.
+
+============================================================ STAGE 0 —
+REPOSITORY AUDIT AND BASELINE
+============================================================
+
+Before editing: 1. Inspect the full project structure and identify the
+current entry points and major systems. 2. Identify the actual vehicle
+physics update cadence, render loop, camera update order, input flow,
+and interpolation behavior. 3. Identify existing graphics presets and
+settings persistence. 4. Identify the current car model construction and
+materials. 5. Identify the current audio engine and how RPM, throttle,
+speed, gear and engine load are represented. 6. Identify how tracks,
+checkpoints, collisions and game modes are represented. 7. Identify
+current mobile touch controls and pointer lifecycle behavior. 8. Run the
+existing build, type checks, lint checks and tests where available.
+Record the baseline results. 9. Identify actual frame-time bottlenecks
+using available profiling instrumentation. Do not guess and blindly
+reduce quality. 10. Make changes incrementally, preserving a working
+build after each major stage.
+
+If a requested system is too large to complete safely in one pass,
+implement a working vertical slice and leave clearly documented, honest
+follow-up tasks. Never ship broken or simulated functionality as
+finished.
+
+============================================================ STAGE 1 —
+OPERATION BUTTERFLOW: FPS, FRAME PACING AND CAMERA
+============================================================
+
+Primary goal: eliminate visible frame-rate shakiness and third-person
+chase-camera stutter while maintaining the strongest visual quality the
+device can sustain.
+
+A. Stable simulation and render synchronization - Use a fixed or
+otherwise deterministic physics timestep with a safe accumulator and
+maximum catch-up limit. - Render using interpolation between previous
+and current physics states. - Ensure the visual vehicle transform,
+wheels, suspension, effects and chase camera all use a consistent
+interpolated state. - Do not let the camera follow raw physics
+transforms while the visible car uses interpolated transforms. - Handle
+long frame stalls, tab suspension, visibility changes and resume without
+huge simulation jumps. - Keep physics behavior consistent across
+different rendering frame rates. - Avoid the spiral-of-death problem if
+the device falls behind.
+
+B. Chase-camera smoothing - Smooth camera position, orientation,
+distance and look target with stable time-based damping. - Use
+delta-time-independent smoothing. - Add restrained speed-sensitive
+camera behavior and subtle steering anticipation/look-ahead. - Keep the
+car framed consistently through corners and at high speed. - Avoid
+excessive camera lag, floatiness, oscillation, spring wobble or delayed
+steering response. - Prevent abrupt camera snaps during bumps,
+collisions, track transitions and vehicle transformations. - Keep camera
+collision avoidance stable and inexpensive. - Preserve camera switching
+and existing camera options. - Ensure cockpit/first-person view remains
+usable and is not obstructed by the vehicle body. Hide exterior body
+geometry only for the cockpit view where appropriate; retain a tasteful
+dashboard and steering wheel below the main road sightline.
+
+C. Profile and optimize actual bottlenecks Inspect and optimize: - Draw
+calls, material count, geometry duplication and overdraw. -
+Shadow-casting lights and shadow-map resolution/update frequency. -
+Dynamic lighting and reflection cost. - Wet-road rendering, puddles,
+rain and spray. - Transparent effects and particle systems. - Texture
+sizes, mipmaps, reuse and compression where supported. - Building and
+roadside geometry through instancing or batching where appropriate. -
+Per-frame allocations, garbage collection and unnecessary state
+updates. - Expensive shader work and repeated environment-map
+generation. - Unnecessary React/UI rerenders or object recreation during
+gameplay. - Asset loading and shader compilation hitches.
+
+Use object pooling for frequently created effects. Reuse geometries,
+materials and textures. Avoid updating static objects every frame.
+
+D. Adaptive performance Create or improve Performance, Balanced and
+Quality presets: - Performance: prioritize stable frame pacing and
+responsiveness. - Balanced: default target, strong visual quality with
+sensible scaling. - Quality: enable more expensive effects only when the
+hardware can sustain them.
+
+Use measured frame-time behavior, not FPS alone. Scale expensive effects
+gradually with hysteresis so quality does not flicker or constantly
+switch. Consider dynamic resolution or render scale only if supported
+and implemented safely. Maintain a stable 30 FPS fallback on weaker
+devices rather than forcing unstable 60 FPS.
+
+Targets: - Aim for stable 60 FPS on capable hardware. - 16.67 ms frame
+budget at 60 FPS. - Aim for stable 30 FPS on lower-end devices. - No
+visible chase-camera jitter caused by physics/render timing mismatch. -
+No persistent hitching from repeated allocation or shader/asset
+creation.
+
+Add a lightweight optional performance overlay for development showing
+FPS, frame time, frame-time spikes, render scale, active quality preset
+and relevant available renderer statistics. Do not clutter the normal
+HUD.
+
+============================================================ STAGE 2 —
+DUAL-THUMB ANALOG MOBILE CONTROLS
+============================================================
+
+Replace the current mobile steering/throttle/brake button interaction
+with the agreed dual-thumb analog system. Preserve desktop keyboard and
+any existing supported desktop input.
+
+LEFT THUMB — HORIZONTAL ANALOG STEERING - A clearly defined touch zone
+on the left side of the landscape screen. - Drag left for left steering
+and right for right steering. - Thumb position relative to the zone
+center maps continuously to normalized steering from -1 to +1. - Small
+movements near center produce fine, precise steering. - Full travel
+reaches full steering lock. - Use a small configurable deadzone, smooth
+filtering and progressive response. - Use speed-sensitive steering
+limits so the car remains controllable at high speed. - Smoothly return
+steering to center after release. - Do not allow the steering control to
+feel twitchy, delayed or sticky.
+
+RIGHT THUMB — VERTICAL ANALOG THROTTLE/BRAKE - A clearly defined touch
+zone on the right side. - Center position means zero throttle and zero
+brake (coasting). - Drag upward maps progressively from 0% to 100%
+throttle. - Drag downward maps progressively from 0% to 100% brake. -
+The farther the thumb travels from center, the stronger the
+corresponding input. - Show subtle live percentage feedback for throttle
+or brake while active. - Releasing the right thumb returns both throttle
+and brake to zero. - Do not allow simultaneous full throttle and full
+brake from this one axis. - Map the analog values into the existing
+vehicle physics correctly; do not simply trigger old digital buttons.
+
+MULTITOUCH AND RELIABILITY - Track left and right touches independently
+using pointer IDs. - Support simultaneous steering and
+throttle/braking. - Use Pointer Events, pointer capture and robust
+pointer-up, pointer-cancel, lost-pointer-capture, window blur and
+document visibility handling. - Never leave steering, throttle, brake or
+handbrake stuck after interruption. - Support different phone aspect
+ratios, landscape safe areas and fullscreen layouts. - Keep controls
+legible but visually unobtrusive. - Preserve the existing
+handbrake/drift function as a separate accessible control unless a
+better compatible layout is proven. - Avoid accidental browser
+scrolling, selection or gestures inside gameplay controls. - Maintain
+accessible touch targets and clear feedback. - Do not add visual control
+elements that intercept unrelated HUD buttons.
+
+Use one shared input abstraction so the vehicle physics receives
+normalized steering, throttle, brake and handbrake values regardless of
+whether the source is touch or keyboard. Desktop controls must continue
+to work.
+
+============================================================ STAGE 3 —
+NIGHTFALL VISUAL ASCENSION
+============================================================
+
+Keep and improve the current rainy nighttime city circuit.
+
+Improve realism and visual richness with performance-conscious
+techniques: - More varied city architecture, building silhouettes,
+windows, signage, street furniture and skyline depth. Avoid obvious
+repeated procedural building patterns. - More convincing wet asphalt
+material with physically plausible roughness variation, puddle masks and
+road-edge wetness. - Reflections should respond to road surface and
+nearby lights as convincingly as the available rendering budget allows.
+Use appropriate environment reflections, reflection probes, planar
+techniques or screen-space methods only where supported and affordable.
+Do not claim true screen-space reflections unless actually
+implemented. - Avoid fake reflection streaks that look detached from the
+light source or road geometry. - Add subtle tire spray and water
+displacement/splash effects that respond to vehicle speed and wetness. -
+Add believable headlight beams, taillight glow, brake lights, emissive
+signage and streetlights. - Improve road markings, curb materials,
+barriers and trackside details. - Add tasteful atmospheric fog, rain
+depth and cinematic color grading. - Maintain readable road contrast and
+avoid excessive bloom, glare or visual noise. - Use high-quality PBR
+materials where practical, correct color spaces, tone mapping and
+environment lighting. - Make visual effects scale with the adaptive
+quality system.
+
+Keep the existing NIGHTFALL mood: deep nighttime tones, vivid city
+lights, glossy rainy surfaces and striking reflections.
+
+============================================================ STAGE 4 —
+INTERACTIVE VX-01 3D GARAGE AND MODEL VIEWER
+============================================================
+
+Add a dedicated 3D Garage / Vehicle Viewer accessible from the main menu
+or an appropriate garage entry point. It must be a real interactive 3D
+scene, not a static image or a screenshot.
+
+A. Viewer - Full 360-degree rotation/orbit around the VX-01. - Smooth
+zoom with sensible limits. - Pan only if it does not make mobile
+interaction confusing. - Reset camera/view button. - Useful presets:
+front, rear, side, top, engine, wheels and cockpit/interior. - Lighting
+and background suitable for inspecting paint, materials and mechanical
+details. - Mobile touch orbit and pinch zoom; desktop mouse controls. -
+Clear separation between garage camera controls and gameplay controls. -
+Avoid accidental camera movement when pressing UI controls.
+
+B. Vehicle model quality Create or improve a genuine detailed 3D VX-01
+using the attached concept image as visual reference when available. Do
+not use the reference image as a billboard. Model the car with sensible
+separate components: - Main body, hood, front/rear bumpers, fenders,
+side skirts, mirrors and doors. - Windows and glass. - Wheels, tires,
+brake discs, calipers and suspension details. - Front and rear lights,
+diffuser, exhaust outlets and active rear wing. - Dashboard, steering
+wheel, seats and visible cockpit elements. - Engine bay and mechanical
+upgrade mounting points.
+
+Use efficient geometry, smooth shading, physically based materials and
+optimized detail. Keep a recognizable consistent VX-01 identity.
+
+C. Customization Allow the player to inspect and, where supported by the
+existing architecture, customize: - Paint and finish. - Wheels and tire
+appearance. - Brake caliper accents. - Lighting accents. - Selected
+aero/body accents. - Engine configuration: naturally aspirated V8,
+twin-turbo V8 or supercharged V8.
+
+Every selection must visibly update the 3D model and persist
+appropriately. If a customization is not implemented, do not show it as
+an active selectable feature.
+
+D. Garage-to-game consistency The selected vehicle configuration must be
+the configuration used in gameplay. Do not create a garage-only visual
+that differs from the actual racing car. Ensure the same upgrade data
+drives the garage model, vehicle performance and audio.
+
+============================================================ STAGE 5 —
+REAL V8 INDUCTION UPGRADES
+============================================================
+
+Implement three distinct engine configurations: 1. Naturally aspirated
+V8. 2. Twin-turbocharged V8. 3. Supercharged V8.
+
+A. Twin-turbo V8 Visual installation: - Two turbocharger assemblies in
+believable engine-bay locations. - Exhaust manifolds, turbine housings,
+compressor housings, intake/intercooler plumbing and charge piping. -
+Appropriate heat shielding and supporting components where practical. -
+Visible routing that makes mechanical sense and does not intersect
+bodywork.
+
+Performance: - Implement a boost model driven by RPM, throttle, engine
+load and exhaust energy. - Include believable spool response and
+configurable turbo lag. - Include boost limits and sensible torque/power
+curves. - Do not create infinite or unrealistic power. Tune for fun,
+clear feedback and balance. - Integrate boost with the existing
+drivetrain, traction and vehicle physics. - Provide appropriate engine
+response and tuning behavior.
+
+Audio: - Distinct V8 combustion/exhaust foundation. - Turbo spool that
+rises with turbo speed/boost. - Appropriate intake/compressor
+character. - Wastegate and/or blow-off sound on suitable throttle
+lift/shift events, not randomly. - Audio should respond to RPM,
+throttle, boost, load and gear. - Avoid repetitive looping artifacts and
+abrupt volume jumps.
+
+B. Supercharged V8 Visual installation: - Visible belt-driven
+supercharger assembly, pulley, belt and intake hardware. - Mechanically
+plausible engine placement and belt routing. - Supporting intake
+components and appropriate clearances.
+
+Performance: - Boost should respond directly to engine RPM and be
+available more immediately than turbo boost. - Model compressor drive
+load/parasitic loss in a simplified but meaningful way. - Use a distinct
+torque curve and sensible boost limits. - Integrate with the existing
+drivetrain, traction and vehicle physics.
+
+Audio: - Distinct V8 exhaust tone. - Mechanical supercharger whine that
+tracks RPM and load. - Appropriate intake sound and gear/shift
+behavior. - Sound should be clearly different from naturally aspirated
+and turbo configurations.
+
+C. Naturally aspirated V8 - Preserve or improve the current naturally
+aspirated sound. - Strong exhaust character, throttle response and
+RPM-dependent layers. - Make this a distinct selectable configuration,
+not merely the absence of other sounds.
+
+D. Audio engineering - Use the existing audio architecture if
+suitable. - Crossfade layers smoothly between engine states and
+configurations. - Prevent clipping and excessive loudness. - Support
+mute/volume settings and browser audio activation requirements. - Do not
+play all three engine identities at once. - Audio must remain
+synchronized with actual gameplay engine state. - Do not use copyrighted
+recordings unless appropriately licensed.
+
+============================================================ STAGE 6 —
+SHIFT: MULTI-TERRAIN ADAPTIVE RACING
+============================================================
+
+Add SHIFT as a new selectable experience/mode. Preserve the original
+NIGHTFALL circuit and existing modes.
+
+Create a continuous journey through distinct regions with gradual,
+authored transitions. The world should not abruptly teleport or swap
+scenery around the player.
+
+Potential regions: 1. Coastal paradise: ocean, beaches, palms, coastal
+roads, bridges and sea mist. 2. Desert dunes: sand, dunes, dust, rocks
+and heat haze. 3. Mud country: muddy forest trails, puddles, vegetation,
+splashes and tire ruts. 4. Dirt/gravel highlands: mountain passes, loose
+gravel, rocks, cliffs and dust. 5. Frozen wilderness: snow, ice, frozen
+lakes, pine forests and cold atmospheric effects. 6. Industrial
+frontier: factories, pipes, structures, steam, smoke and rugged terrain.
+7. Optional return to a futuristic city region.
+
+A. Gradual transitions - Blend road materials, terrain, vegetation, sky,
+lighting, weather, audio and trackside props as the player approaches a
+transition. - Use a clear visual cue or warning before each
+transformation. - Preserve track continuity and collision safety. -
+Avoid visible world popping, abrupt lighting changes or sudden physics
+discontinuities. - Use streaming/preloading and controlled activation of
+region assets to prevent transition hitches. - Keep distant regions
+lightweight and activate detail near the player.
+
+B. 8–15 second cinematic vehicle transformations Default duration
+approximately 12 seconds. Support shorter transformations around 8
+seconds and major transformations up to 15 seconds. - Trigger
+automatically near a region boundary, with a clear advance warning. -
+Allow the player to skip the cinematic once it begins. - Keep the player
+informed and avoid surprising loss of control. - Use a dedicated
+cinematic camera path and audio transition. - Do not interrupt or
+corrupt physics state when returning control.
+
+Suggested cinematic phases: 0–2 seconds: warning and environment
+transition begins; camera starts a smooth cinematic move;
+engine/ambience begins changing. 2–5 seconds: mechanical separation and
+movement; suspension adjusts; aero parts retract or reposition; wheels
+and supporting components move. 5–9 seconds: terrain-specific tires and
+hardware assemble or deploy; lighting and mechanical details update.
+9–12 seconds: dramatic reveal, camera sweep and final engine/audio
+identity; return smoothly to gameplay. For longer transformations,
+extend mechanical detail and reveal rather than adding empty delay.
+
+C. Terrain-specific vehicle configurations Keep the VX-01 identity
+recognizable while adapting the vehicle: - Beach/sand: raised
+suspension, sand-capable tires, reinforced underbody and suitable
+cooling. - Desert: wide off-road tires, reinforced suspension, cooling
+and dust protection. - Mud: deep-tread tires, raised chassis, wheel-arch
+protection and mud-shedding details. - Gravel: rally suspension,
+appropriate tires, reinforced underbody and controlled ride height. -
+Snow/ice: winter tires, traction systems, cold-weather details and
+appropriate bumper protection. - City/asphalt: lower ride height, road
+tires and aerodynamic bodywork.
+
+These configurations must be actual visual and performance
+configurations. If a part is not physically modeled, do not pretend it
+is.
+
+D. Terrain-specific handling Use different grip, rolling resistance,
+braking and surface response: - Dry asphalt: high grip and precise
+response. - Wet asphalt: reduced grip, water spray and longer braking. -
+Sand: higher rolling resistance, loose surface behavior and controlled
+drifting. - Mud: slippery response, deeper tire tracks and splashes. -
+Gravel: loose grip, stone spray and rally-like handling. - Snow: reduced
+grip, longer braking and snow spray. - Ice: very low grip and careful
+steering response.
+
+Keep the physics fun and readable rather than punishing. Vehicle setup
+should meaningfully affect performance on each surface. Avoid abrupt
+physics changes at region boundaries; blend surface properties over a
+controlled transition.
+
+============================================================ STAGE 7 —
+STUNT WORLDS: MINIATURE ARCADE UNIVERSE
+============================================================
+
+Add a separate selectable experience called STUNT WORLDS. It must
+coexist with the original circuit and SHIFT rather than replacing them.
+
+Visual concept: A spectacular miniature toy-scale universe with colorful
+track pieces, oversized props and imaginative environments. The car
+remains a detailed 3D vehicle with convincing physics and materials. The
+world should feel like a real miniature set, not a flat cartoon image.
+
+Potential themed worlds: A. Toybox City - Giant bedroom-scale
+environment with furniture, toys, books, blocks, household objects and
+improvised track sections. - Tracks can weave around, under and over
+oversized objects.
+
+B. Dinosaur Kingdom - Prehistoric miniature world with jungles, giant
+dinosaur skeletons, volcanoes, rocks and large animated dinosaurs. -
+Dinosaurs can act as spectacular background set pieces and carefully
+authored moving hazards. - Keep hazards readable and fair.
+
+C. Cosmic Velocity - Space stations, planets, asteroid fields, orbital
+structures and cosmic backdrops. - Gravity-defying track sections and
+visually spectacular jumps. - Maintain readable track surfaces and safe
+gameplay cues.
+
+D. Neon Mayhem - Glowing futuristic stunt tracks, vertical loops,
+corkscrews, tunnels, moving platforms and obstacles.
+
+E. Additional worlds can be added modularly after the first world is
+polished.
+
+A. Stunt track pieces Build modular, connected track components: -
+Straight sections, curves, banked turns and steep climbs. - Full
+vertical loops and double loops. - Corkscrews and twisting tunnels. -
+Large ramps, launch ramps and landing zones. - Boost strips and turbo
+launchers. - Moving platforms, gates, bridges and obstacles. - Magnetic
+or otherwise supported special track sections where their behavior is
+clearly explained. - Checkpoints and safe recovery points.
+
+Track geometry must be continuous and drivable. Validate joins,
+collision surfaces, normals, vehicle clearance and landing zones. Do not
+use decorative loop meshes that the car cannot actually drive through.
+
+B. Stunt physics and scoring - Support jumps, airtime, flips, barrel
+rolls, spins and controlled landings. - Use a stable vehicle orientation
+and recovery system. - Detect takeoff, airtime, rotation, landing
+quality and near misses. - Award stunt scores for successful maneuvers,
+combinations and clean landings. - Avoid rewarding accidental
+uncontrolled tumbling as a successful stunt. - Provide a readable stunt
+HUD without covering the road. - Add boost pads with clear visual and
+audio cues. - Boost should affect acceleration and speed in a
+controlled, balanced way. - Make jumps and loops spectacular but
+physically coherent and playable.
+
+C. Cinematics - Use short, dynamic camera moments for major jumps,
+loops, flips, boosts and landings. - Include tasteful slow motion for
+selected high-value stunts. - Keep ordinary driving under player
+control. - Cinematics should be short, skippable or quickly recover
+control, and never repeatedly interrupt gameplay. - Do not force camera
+cuts that cause disorientation. - Use background events and
+environmental storytelling: dinosaurs moving in the distance, planets
+rotating, toy-world props, explosions or other spectacle where
+appropriate.
+
+============================================================ STAGE 8 —
+SHARED CINEMATIC CAMERA AND EVENT SYSTEM
+============================================================
+
+Create or improve a reusable cinematic system that can serve: - Vehicle
+transformations. - Stunt jumps and loops. - Boost activation. - Dramatic
+landings. - Garage vehicle reveals. - World-entry moments and selected
+environmental events.
+
+Requirements: - Use authored camera paths or carefully controlled
+procedural camera targets. - Blend in and out smoothly. - Preserve
+vehicle physics and input state. - Avoid camera snapping and motion
+sickness. - Keep the player able to skip or exit optional cinematics. -
+Do not let a cinematic leave the game in a stuck or paused state. -
+Restore the correct camera, input and audio state on completion, skip,
+interruption or tab visibility change. - Ensure cinematics are
+event-driven and not recreated every frame.
+
+============================================================ STAGE 9 —
+MAIN MENU, GARAGE AND MODE ORGANIZATION
+============================================================
+
+Organize the experience clearly without clutter.
+
+Main experience options: 1. VELOCITY — existing circuit racing and free
+drive/time trial. 2. SHIFT — multi-terrain adaptive racing and vehicle
+transformations. 3. STUNT WORLDS — miniature arcade stunt environments.
+4. GARAGE — interactive 3D vehicle viewer and upgrades.
+
+The garage should feel like a headquarters where the player inspects and
+configures the VX-01 before entering a mode.
+
+-   Keep navigation simple and mobile-friendly.
+-   Clearly distinguish selectable modes from features still under
+    development.
+-   Maintain a consistent visual identity.
+-   Do not hide existing Free Drive or Time Trial functionality.
+-   Keep menu transitions smooth and performant.
+
+============================================================ STAGE 10 —
+TESTING, VALIDATION AND ACCEPTANCE
+============================================================
+
+After implementation, run the actual available checks: - Production
+build. - TypeScript/type checks. - Lint and tests. - Existing gameplay
+tests. - New input tests. - Physics timing/interpolation tests. - Camera
+smoothing and state restoration tests. - Terrain transition and surface
+blending tests. - Transformation skip/complete/interruption tests. -
+Vehicle upgrade data consistency tests. - Audio configuration and state
+transition tests. - Garage/gameplay model configuration consistency
+tests. - Stunt track continuity, collision and landing tests. -
+Save/load and settings persistence tests.
+
+Manual verification checklist: 1. Original NIGHTFALL circuit still loads
+and plays. 2. Free Drive and Time Trial still work. 3. Desktop keyboard
+controls still work. 4. Left thumb steers smoothly and proportionally.
+5. Right thumb controls 0–100% throttle upward and 0–100% brake
+downward. 6. Both thumbs work simultaneously. 7. Releasing, cancelling
+or interrupting touches never leaves stuck inputs. 8. Third-person chase
+camera is smooth and does not visibly jitter. 9. Cockpit view has a
+clear road sightline. 10. Wet-road visuals remain attractive without
+excessive performance cost. 11. Garage model rotates, zooms and shows
+real vehicle components. 12. Selected engine upgrade is visible in the
+garage and actual gameplay. 13. Naturally aspirated, turbo and
+supercharged configurations sound and perform differently. 14. SHIFT
+transitions are gradual and transformations last approximately 8–15
+seconds. 15. Terrain changes meaningfully affect handling. 16. Stunt
+Worlds tracks are genuinely drivable, including loops and jumps. 17.
+Cinematics can be skipped and always restore control correctly. 18.
+Performance adapts without disruptive visual flicker. 19. Mobile
+landscape layouts remain usable. 20. Existing features and saved
+progress are preserved.
+
+Test on mobile-sized viewports and, where possible, actual Android
+hardware. Do not report real-device performance based solely on desktop
+emulation.
+
+============================================================
+IMPLEMENTATION ORDER
+============================================================
+
+Execute this as one coordinated master operation, in the following
+order:
+
+1.  Repository audit and baseline.
+2.  Fix frame pacing, physics/render synchronization and chase-camera
+    jitter.
+3.  Implement dual-thumb analog mobile controls.
+4.  Optimize the existing NIGHTFALL visuals and rendering performance.
+5.  Build the shared vehicle configuration and interactive 3D garage.
+6.  Implement naturally aspirated, twin-turbo and supercharged V8
+    configurations with matching visuals, performance and audio.
+7.  Add SHIFT as a separate mode with terrain physics and cinematic
+    transformations.
+8.  Add STUNT WORLDS as a separate mode, starting with one polished,
+    genuinely playable vertical-slice world and modular track pieces.
+9.  Integrate the shared cinematic system and main-menu navigation.
+10. Run tests, fix regressions and document anything not completed.
+
+Do not sacrifice correctness to claim every feature is complete. A
+polished, functional first version of each system is better than a broad
+collection of broken placeholders. Prioritize stability, input feel,
+camera smoothness and the existing game’s integrity before adding
+expensive spectacle.
+
+============================================================ FINAL
+REPORT REQUIRED
+============================================================
+
+When finished, provide: - Summary of what was actually implemented. -
+Files and systems changed. - Tests/build/type checks actually run and
+their real results. - Any known limitations or incomplete features. -
+Performance findings and any measured frame-time improvements. - Any
+manual testing still required on a real phone. - Confirmation that
+existing modes and controls were preserved, based on actual
+verification. - Clear instructions for testing the new controls, garage,
+engine configurations, SHIFT and STUNT WORLDS.
+
+Do not claim that code was pushed to GitHub unless the push actually
+succeeded. Do not claim a feature works unless it was implemented and
+verified.
+
+END OF MASTER PROMPT
