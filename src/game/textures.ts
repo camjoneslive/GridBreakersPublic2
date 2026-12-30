@@ -19,6 +19,8 @@ export interface ProceduralTextureSet {
   smokeMap: THREE.CanvasTexture; // soft water spray mist puff
   gantryBannerMap: THREE.CanvasTexture;
   dashMap: THREE.CanvasTexture;
+  tireTreadMap: THREE.CanvasTexture;
+  tireTreadBump: THREE.CanvasTexture;
   reflectionStreakMap: THREE.CanvasTexture;
   headlightBeamMap: THREE.CanvasTexture;
   buildingFacades: THREE.CanvasTexture[]; // emissive window maps
@@ -588,22 +590,63 @@ export function createProceduralTextures(
   gbCtx.fillText('NIGHTFALL  DISTRICT  CIRCUIT', 512, 98);
   const gantryBannerMap = finalizeTexture(gbCanvas, true, aniso, 1, 1, true);
 
-  // 12. Interior Dashboard Digital Screen
+  // 12. Interior Dashboard Digital Instrument Cluster (VX-01 Telemetry)
   const [dCanvas, dCtx] = makeCanvas(256, 96);
-  dCtx.fillStyle = '#050912';
+  dCtx.fillStyle = '#040812';
   dCtx.fillRect(0, 0, 256, 96);
-  dCtx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
-  dCtx.lineWidth = 4;
+  dCtx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+  dCtx.lineWidth = 3;
   dCtx.strokeRect(4, 4, 248, 88);
-  for (let i = 0; i < 12; i++) {
-    dCtx.fillStyle = i < 7 ? '#22d3ee' : i < 10 ? '#f5b041' : '#ef4444';
-    dCtx.fillRect(22 + i * 18, 16, 13, 12);
+  // Curved RPM bar ticks
+  for (let i = 0; i < 14; i++) {
+    dCtx.fillStyle = i < 8 ? '#38bdf8' : i < 11 ? '#f5b041' : '#ef4444';
+    dCtx.fillRect(16 + i * 16, 14, 12, 13);
   }
-  dCtx.fillStyle = '#e5f2ff';
+  dCtx.fillStyle = '#93c5fd';
+  dCtx.font = '700 13px sans-serif';
+  dCtx.textAlign = 'left';
+  dCtx.fillText('VX-01', 18, 48);
+  dCtx.fillStyle = '#f43f5e';
+  dCtx.font = '700 11px monospace';
+  dCtx.textAlign = 'right';
+  dCtx.fillText('V8 SPORT', 238, 48);
+  dCtx.fillStyle = '#ffffff';
   dCtx.font = '700 22px monospace';
   dCtx.textAlign = 'center';
-  dCtx.fillText('NIGHTFALL', 128, 66);
+  dCtx.fillText('NIGHTFALL', 128, 76);
   const dashMap = finalizeTexture(dCanvas, true, aniso, 1, 1, true);
+
+  // 12b. Procedural Performance Tire Tread Albedo & Bump Maps
+  const [ttCanvas, ttCtx] = makeCanvas(128, 256);
+  const [tbCanvas, tbCtx] = makeCanvas(128, 256);
+  ttCtx.fillStyle = '#15181e';
+  ttCtx.fillRect(0, 0, 128, 256);
+  tbCtx.fillStyle = '#d0d0d0';
+  tbCtx.fillRect(0, 0, 128, 256);
+  // 4 longitudinal rain drainage channels
+  for (const gx of [24, 50, 76, 102]) {
+    ttCtx.fillStyle = '#07080b';
+    ttCtx.fillRect(gx - 3, 0, 6, 256);
+    tbCtx.fillStyle = '#181818';
+    tbCtx.fillRect(gx - 3, 0, 6, 256);
+  }
+  // Directional V-sipe tread cuts for rain dispersion
+  ttCtx.strokeStyle = '#08090d';
+  ttCtx.lineWidth = 3;
+  tbCtx.strokeStyle = '#242424';
+  tbCtx.lineWidth = 3;
+  for (let y = 0; y < 256; y += 16) {
+    for (const ctxPair of [ttCtx, tbCtx]) {
+      ctxPair.beginPath();
+      ctxPair.moveTo(4, y + 6);
+      ctxPair.lineTo(48, y);
+      ctxPair.moveTo(124, y + 6);
+      ctxPair.lineTo(80, y);
+      ctxPair.stroke();
+    }
+  }
+  const tireTreadMap = finalizeTexture(ttCanvas, true, aniso, 1, 3);
+  const tireTreadBump = finalizeTexture(tbCanvas, false, aniso, 1, 3);
 
   // 13. Elongated Wet-Road Reflection Streak Sprite
   const [rsCanvas, rsCtx] = makeCanvas(128, 256);
@@ -714,6 +757,8 @@ export function createProceduralTextures(
     smokeMap,
     gantryBannerMap,
     dashMap,
+    tireTreadMap,
+    tireTreadBump,
     reflectionStreakMap,
     headlightBeamMap,
     ...facadeSpecs.map((f) => f.base),
@@ -740,6 +785,8 @@ export function createProceduralTextures(
     smokeMap,
     gantryBannerMap,
     dashMap,
+    tireTreadMap,
+    tireTreadBump,
     reflectionStreakMap,
     headlightBeamMap,
     buildingBaseMaps: facadeSpecs.map((f) => f.base),

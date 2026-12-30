@@ -201,7 +201,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                   onClick={() => onUpdateSettings({ touchControls: val })}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                     settings.touchControls === val
-                      ? 'bg-[#f25c2a] text-white'
+                      ? 'bg-[#2563eb] text-white'
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
@@ -210,6 +210,52 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               ))}
             </div>
           </div>
+
+          {/* Mobile Steering Style & Center Dead Zone */}
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
+            <span className="text-slate-300 font-medium">Steering</span>
+            <div className="inline-flex p-0.5 rounded-lg bg-black/35 border border-white/10">
+              {([
+                ['slider', 'Drag Slider'],
+                ['buttons', 'Buttons'],
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onUpdateSettings({ steeringStyle: val })}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                    settings.steeringStyle === val
+                      ? 'bg-[#2563eb] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {settings.steeringStyle === 'slider' && (
+            <label className="block pt-1">
+              <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                <span>Steering Dead Zone</span>
+                <span className="font-mono-num text-white">
+                  {Math.round(settings.steeringDeadZone * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={0.1}
+                step={0.01}
+                value={settings.steeringDeadZone}
+                onChange={(e) =>
+                  onUpdateSettings({ steeringDeadZone: Number(e.target.value) })
+                }
+                className="gb-slider"
+              />
+            </label>
+          )}
 
           {/* Bottom actions */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">

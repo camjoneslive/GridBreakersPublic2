@@ -56,13 +56,13 @@ export function createNightCityEnvironmentMap(
   ground.position.y = -4;
   envScene.add(ground);
 
-  // Overhead warm-amber & cool-white streetlamp strip softboxes (authentic car paint streaks!)
+  // Overhead warm-amber & cool-white streetlamp strip softboxes (authentic car paint ribbons!)
   const stripGeo = trackGeo(new THREE.PlaneGeometry(18, 2.2));
-  const amberStripMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.6, 0.88) }));
-  const coolStripMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 1.85, 2.8) }));
-  const cyanMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 1.55, 2.35) }));
-  const indigoMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.45, 0.55, 1.35) }));
-  const redMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.95, 0.22, 0.24) }));
+  const amberStripMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.72, 0.92) }));
+  const coolStripMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 2.0, 2.95) }));
+  const cyanMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.32, 1.75, 2.65) }));
+  const deepBlueMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.28, 0.65, 1.85) }));
+  const warmStoreMat = trackMat(new THREE.MeshBasicMaterial({ color: new THREE.Color(1.55, 1.15, 0.68) }));
 
   const addPanel = (
     x: number,
@@ -80,21 +80,21 @@ export function createNightCityEnvironmentMap(
   };
 
   // Overhead streetlight ribbon sequence
-  addPanel(0, 10, -8, amberStripMat, 1.0, 0.8);
-  addPanel(0, 10, 8, amberStripMat, 1.0, 0.8);
-  addPanel(-10, 9.5, 0, coolStripMat, 0.9, 0.72);
-  addPanel(10, 9.5, 0, coolStripMat, 0.9, 0.72);
+  addPanel(0, 10, -8, amberStripMat, 1.0, 0.85);
+  addPanel(0, 10, 8, amberStripMat, 1.0, 0.85);
+  addPanel(-10, 9.5, 0, coolStripMat, 0.95, 0.78);
+  addPanel(10, 9.5, 0, coolStripMat, 0.95, 0.78);
 
-  // Skyscraper window / neon horizon band accents
-  addPanel(-16, 2.2, -10, cyanMat, 0.5, 2.2);
-  addPanel(16, 2.5, -10, indigoMat, 0.55, 2.1);
-  addPanel(15, 1.8, 11, amberStripMat, 0.5, 1.8);
-  addPanel(-15, 1.6, 11, redMat, 0.28, 1.1);
+  // Skyscraper window / neon horizon band accents (clean warm/cool contrast, zero magenta cast)
+  addPanel(-16, 2.2, -10, cyanMat, 0.55, 2.2);
+  addPanel(16, 2.5, -10, deepBlueMat, 0.60, 2.2);
+  addPanel(15, 1.8, 11, warmStoreMat, 0.55, 1.7);
+  addPanel(-15, 1.6, 11, amberStripMat, 0.35, 1.2);
   addPanel(0, 2.2, -18, cyanMat, 0.85, 1.7);
-  addPanel(0, 1.5, 18, coolStripMat, 0.9, 1.3);
+  addPanel(0, 1.5, 18, coolStripMat, 0.9, 1.35);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = pmrem.fromScene(envScene, 0.035).texture;
+  const envTex = pmrem.fromScene(envScene, 0.032).texture;
   pmrem.dispose();
   for (const d of disposables) d.dispose();
   return envTex;

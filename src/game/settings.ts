@@ -73,6 +73,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraDistance: 1.0,
   cameraSensitivity: 1.0,
   touchControls: TouchControlsMode.Auto,
+  steeringStyle: 'slider',
+  steeringDeadZone: 0.03,
   muted: false,
 };
 
@@ -91,6 +93,10 @@ export function loadSettings(): GameSettings {
       Object.values(TouchControlsMode).includes(parsed.touchControls)
         ? parsed.touchControls
         : DEFAULT_SETTINGS.touchControls;
+    const steeringStyle =
+      parsed.steeringStyle === 'buttons' || parsed.steeringStyle === 'slider'
+        ? parsed.steeringStyle
+        : DEFAULT_SETTINGS.steeringStyle;
     return {
       graphicsPreset: preset,
       cameraDistance: clamp(
@@ -108,6 +114,14 @@ export function loadSettings(): GameSettings {
         1.5,
       ),
       touchControls,
+      steeringStyle,
+      steeringDeadZone: clamp(
+        typeof parsed.steeringDeadZone === 'number'
+          ? parsed.steeringDeadZone
+          : DEFAULT_SETTINGS.steeringDeadZone,
+        0.0,
+        0.12,
+      ),
       muted: Boolean(parsed.muted),
     };
   } catch {

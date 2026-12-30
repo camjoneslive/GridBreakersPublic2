@@ -32,9 +32,9 @@ export function createRainSystem(initialCount: number): RainSystem {
   // Thin elongated double-sided raindrop blade
   const geo = new THREE.PlaneGeometry(0.017, 1.0);
   const mat = new THREE.MeshBasicMaterial({
-    color: 0xaad4ff,
+    color: 0xbde0ff,
     transparent: true,
-    opacity: 0.26,
+    opacity: 0.30,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,

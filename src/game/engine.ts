@@ -124,6 +124,9 @@ export class GameEngine {
       () => this.gameState === GameState.Title,
     );
 
+    this.input.setSteeringStyle(initialSettings.steeringStyle);
+    this.input.setSteeringDeadZone(initialSettings.steeringDeadZone);
+
     if (autostart) {
       this.gameState = GameState.Playing;
     }
@@ -367,6 +370,14 @@ export class GameEngine {
     this.input.setTouchPointer(pointerId, control, active);
   }
 
+  public setAnalogSteer(
+    pointerId: number,
+    rawValue: number,
+    active: boolean,
+  ): void {
+    this.input.setAnalogSteer(pointerId, rawValue, active);
+  }
+
   public clearTouchInputs(): void {
     this.input.clearTouch();
   }
@@ -380,6 +391,12 @@ export class GameEngine {
     this.settings = { ...this.settings, ...partial };
     saveSettings(this.settings);
     this.audio.setMuted(this.settings.muted);
+    if (partial.steeringStyle !== undefined) {
+      this.input.setSteeringStyle(this.settings.steeringStyle);
+    }
+    if (partial.steeringDeadZone !== undefined) {
+      this.input.setSteeringDeadZone(this.settings.steeringDeadZone);
+    }
 
     if (this.renderer && this.camera && this.moonLight && this.environment && partial.graphicsPreset && partial.graphicsPreset !== prevPreset) {
       const profile = GRAPHICS_PROFILES[this.settings.graphicsPreset];

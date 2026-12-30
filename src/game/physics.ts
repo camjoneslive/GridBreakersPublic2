@@ -27,11 +27,11 @@ export const VEHICLE_SPECS = {
   maxReverseSpeed: 16.5, // ~60 km/h
   dragCoeff: 0.42, // aero drag N/(m/s)^2
   rollingResist: 15.0,
-  maxSteerAngle: 0.56, // rad (~32 deg) at low speed
-  highSpeedSteerFactor: 0.34,
-  cornerStiffnessFront: 6.4,
-  cornerStiffnessRear: 6.8,
-  handbrakeRearGrip: 0.24,
+  maxSteerAngle: 0.58, // rad (~33 deg) at low speed for agile cornering
+  highSpeedSteerFactor: 0.30, // calm, planted high-speed steering authority
+  cornerStiffnessFront: 6.9,
+  cornerStiffnessRear: 7.3,
+  handbrakeRearGrip: 0.23,
   gearRatios: [3.2, 2.15, 1.55, 1.22, 0.99, 0.82],
   gearSpeedThresholds: [0, 12, 21, 31, 43, 56], // m/s upshift points
 };
@@ -75,6 +75,8 @@ export function createVehicleState(track: TrackData = TRACK): VehicleState {
     heaveVel: 0,
     wheelCompression: [0, 0, 0, 0],
     impactIntensity: 0,
+    shiftDir: 0,
+    shiftTimer: 0,
     prevX: track.spawn.x,
     prevZ: track.spawn.z,
     zone: 'circuit',
@@ -179,11 +181,18 @@ export function stepVehiclePhysics(
   state.prevZ = state.z;
   state.impactIntensity = 0;
 
-  // Smooth pedal response so vehicle feels weighty, not instantaneous
+  // Decay active gear-shift transition cue
+  if (state.shiftTimer > 0) {
+    state.shiftTimer = Math.max(0, state.shiftTimer - safeDt);
+    if (state.shiftTimer === 0) state.shiftDir = 0;
+  }
+
+  // Smooth progressive pedal response so throttle/brake feel weighty and connected
   const throttleTarget = clamp(input.throttle, 0, 1);
   const brakeTarget = clamp(input.brake, 0, 1);
-  state.throttleApplied = lerp(state.throttleApplied, throttleTarget, 1 - Math.exp(-9.5 * safeDt));
-  state.brakeApplied = lerp(state.brakeApplied, brakeTarget, 1 - Math.exp(-12.0 * safeDt));
+  const throttleRate = throttleTarget > state.throttleApplied ? 11.0 : 12.5;
+  state.throttleApplied = lerp(state.throttleApplied, throttleTarget, 1 - Math.exp(-throttleRate * safeDt));
+  state.brakeApplied = lerp(state.brakeApplied, brakeTarget, 1 - Math.exp(-13.5 * safeDt));
 
   // Query current surface beneath vehicle
   const surfaceInfo = getSurfaceAt(state.x, state.z, track);
@@ -201,13 +210,23 @@ export function stepVehiclePhysics(
   let vLong = state.vx * fwdX + state.vz * fwdZ;
   let vLat = state.vx * rightX + state.vz * rightZ;
 
-  // Speed-sensitive steering angle for crisp low-speed agility & planted high-speed feel
-  const speedRatio = clamp(Math.abs(vLong) / 48, 0, 1);
+  // Smooth speed-sensitive steering angle: generous low-speed authority + stable high-speed corrections
+  const speedNorm = clamp(Math.abs(vLong) / 56, 0, 1);
+  const speedEase = speedNorm * speedNorm * (3 - 2 * speedNorm);
   const maxSteerNow =
     VEHICLE_SPECS.maxSteerAngle *
-    (1 - speedRatio * (1 - VEHICLE_SPECS.highSpeedSteerFactor));
+    (1 - speedEase * (1 - VEHICLE_SPECS.highSpeedSteerFactor));
   const steerTarget = clamp(input.steer, -1, 1) * maxSteerNow;
-  const steerResponse = Math.abs(steerTarget) > Math.abs(state.steerAngle) ? 8.8 : 11.5;
+  const reversingSteerDir =
+    Math.sign(steerTarget) !== 0 &&
+    Math.sign(state.steerAngle) !== 0 &&
+    Math.sign(steerTarget) !== Math.sign(state.steerAngle);
+  const steerResponse =
+    reversingSteerDir
+      ? 14.5
+      : Math.abs(steerTarget) > Math.abs(state.steerAngle)
+        ? 10.5
+        : 13.8;
   state.steerAngle = lerp(state.steerAngle, steerTarget, 1 - Math.exp(-steerResponse * safeDt));
 
   if (holdLaunch) {
@@ -311,14 +330,15 @@ export function stepVehiclePhysics(
     (Math.tan(state.steerAngle) / VEHICLE_SPECS.wheelBase) * speedForTurn * dirSign;
 
   // Handbrake + steering kicks tail out controllably for satisfying drifts
-  const driftKick = input.handbrake && Math.abs(vLong) > 6.5 ? state.steerAngle * 2.15 : 0;
+  const driftKick = input.handbrake && Math.abs(vLong) > 6.5 ? state.steerAngle * 2.2 : 0;
+  // Gentle counter-steer stability damping prevents sudden snapping at high speed
   const oversteerAssist =
-    Math.abs(vLong) > 16 && Math.abs(vLat) > 2.2
-      ? clamp(-vLat * 0.02, -0.35, 0.35)
+    Math.abs(vLong) > 14 && Math.abs(vLat) > 1.8
+      ? clamp(-vLat * (input.handbrake ? 0.015 : 0.028), -0.42, 0.42)
       : 0;
 
-  const targetYawRate = (idealYawRate * (0.72 + 0.28 * frontGripMult) + driftKick + oversteerAssist) * lowSpeedBlend;
-  const yawResponsiveness = input.handbrake ? 5.2 : lerp(6.8, 9.2, clamp(frontGripMult, 0.4, 1.1));
+  const targetYawRate = (idealYawRate * (0.74 + 0.26 * frontGripMult) + driftKick + oversteerAssist) * lowSpeedBlend;
+  const yawResponsiveness = input.handbrake ? 5.6 : lerp(7.4, 9.8, clamp(frontGripMult, 0.4, 1.1));
   state.angularVel = lerp(
     state.angularVel,
     targetYawRate,
@@ -391,10 +411,16 @@ export function stepVehiclePhysics(
   // Rotate wheels based on longitudinal travel
   state.wheelSpin += (newVLong / VEHICLE_SPECS.wheelRadius) * safeDt;
 
-  // Automatic transmission & engine RPM
+  // Automatic transmission & engine RPM with genuine shift transition events
+  const prevGear = state.gear;
   const trans = computeTransmission(newVLong, reversing, state.throttleApplied, state.gear);
+  if (trans.gear !== prevGear && prevGear > 0 && trans.gear > 0 && absSpd > 3.5) {
+    state.shiftDir = trans.gear > prevGear ? 1 : -1;
+    state.shiftTimer = trans.gear > prevGear ? 0.14 : 0.18;
+  }
   state.gear = trans.gear;
-  state.rpm = lerp(state.rpm, trans.rpm, 1 - Math.exp(-10 * safeDt));
+  const rpmLambda = state.shiftTimer > 0 && state.shiftDir === 1 ? 16 : 11.5;
+  state.rpm = lerp(state.rpm, trans.rpm, 1 - Math.exp(-rpmLambda * safeDt));
 
   // Second-order spring suspension physics (pitch, roll, heave from weight transfer + curb rumble)
   const latAccel = clamp(newVLong * state.angularVel, -24, 24);

@@ -134,44 +134,44 @@ export function createWetRoadMaterials(
     color: 0xffffff,
     map: textures.asphaltMap,
     normalMap: textures.asphaltNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.62, 0.62),
     roughnessMap: textures.asphaltRoughness,
     bumpMap: textures.asphaltBump,
-    bumpScale: 0.016,
-    roughness: 0.78, // multiplied by roughnessMap & lowered further by shader puddles
+    bumpScale: 0.018,
+    roughness: 0.80, // multiplied by roughnessMap & lowered further by shader puddles
     metalness: 0.04,
-    clearcoat: 0.78,
-    clearcoatRoughness: 0.19,
-    envMapIntensity: 1.05,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.17,
+    envMapIntensity: 1.02,
     polygonOffset: true,
     polygonOffsetFactor: -2,
   });
-  injectWetRoadShader(asphaltMat, sharedUniforms, 'nightfall-wet-asphalt-v1', 0.022, 0.62);
+  injectWetRoadShader(asphaltMat, sharedUniforms, 'nightfall-wet-asphalt-v2', 0.022, 0.58);
 
-  // Open Drift Plaza rain-slicked concrete pad
+  // Open Drift Plaza rain-slicked concrete pad (tempered clearcoat eliminates spawn-angle washout glare)
   const skidpadMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: textures.skidpadMap,
     roughnessMap: textures.skidpadRoughness,
-    roughness: 0.78,
-    metalness: 0.03,
-    clearcoat: 0.70,
-    clearcoatRoughness: 0.24,
-    envMapIntensity: 0.88,
+    roughness: 0.84,
+    metalness: 0.02,
+    clearcoat: 0.52,
+    clearcoatRoughness: 0.30,
+    envMapIntensity: 0.66,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
-  injectWetRoadShader(skidpadMat, sharedUniforms, 'nightfall-wet-skidpad-v1', 0.018, 0.66);
+  injectWetRoadShader(skidpadMat, sharedUniforms, 'nightfall-wet-skidpad-v2', 0.018, 0.64);
 
   // Damp glossy curbs
   const curbMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: textures.curbMap,
-    roughness: 0.40,
+    roughness: 0.44,
     metalness: 0.02,
-    clearcoat: 0.58,
-    clearcoatRoughness: 0.22,
-    envMapIntensity: 0.88,
+    clearcoat: 0.50,
+    clearcoatRoughness: 0.25,
+    envMapIntensity: 0.72,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });

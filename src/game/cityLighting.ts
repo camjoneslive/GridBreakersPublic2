@@ -216,20 +216,20 @@ export function createCityLighting(): CityLightingRig {
   // Dynamic Light Pool: max 3 moving PointLights snapping smoothly to the nearest streetlamps
   const pooledStreetLights: THREE.PointLight[] = [];
   for (let i = 0; i < 3; i++) {
-    const pl = new THREE.PointLight(0xffb35c, 16, 28, 1.85);
+    const pl = new THREE.PointLight(0xffb35c, 13, 26, 1.95);
     pl.visible = false;
     group.add(pl);
     pooledStreetLights.push(pl);
   }
 
   // Hero Vehicle Dynamic Headlight SpotLight (projects real beam onto wet asphalt!)
-  const headSpot = new THREE.SpotLight(0xdceeff, 90, 58, Math.PI * 0.24, 0.58, 1.35);
+  const headSpot = new THREE.SpotLight(0xdceeff, 96, 62, Math.PI * 0.24, 0.56, 1.32);
   headSpot.castShadow = false;
   group.add(headSpot);
   group.add(headSpot.target);
 
   // Hero Vehicle Dynamic Brake/Taillight Glow Pool behind bumper
-  const tailPoint = new THREE.PointLight(0xff261c, 2.6, 12, 1.9);
+  const tailPoint = new THREE.PointLight(0xff261c, 2.8, 12, 1.9);
   group.add(tailPoint);
 
   // Preallocated ranking buffer for zero-GC nearest lamp lookup
@@ -243,8 +243,8 @@ export function createCityLighting(): CityLightingRig {
     headSpot.target.position.set(vehicle.x + fwdX * 22, 0.0, vehicle.z + fwdZ * 22);
     headSpot.target.updateMatrixWorld();
 
-    tailPoint.position.set(vehicle.x - fwdX * 3.15, 0.78, vehicle.z - fwdZ * 3.15);
-    tailPoint.intensity = vehicle.isBraking ? 14.0 : 2.6;
+    tailPoint.position.set(vehicle.x - fwdX * 3.55, 0.56, vehicle.z - fwdZ * 3.55);
+    tailPoint.intensity = vehicle.isBraking ? 15.0 : 2.8;
     tailPoint.color.setHex(vehicle.isReversing ? 0xeef5ff : 0xff261c);
 
     if (maxStreetLights <= 0) {

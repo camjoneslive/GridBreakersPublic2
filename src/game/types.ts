@@ -40,6 +40,8 @@ export interface GameSettings {
   cameraDistance: number; // 0.8 to 1.5 multiplier
   cameraSensitivity: number; // 0.5 to 1.5 multiplier
   touchControls: TouchControlsMode;
+  steeringStyle: SteeringStyle;
+  steeringDeadZone: number; // 0.00 to 0.12
   muted: boolean;
 }
 
@@ -63,7 +65,7 @@ export interface GraphicsProfile {
   dynamicStreetLights: number; // pooled moving PointLights near car
 }
 
-export type SteeringStyle = 'buttons';
+export type SteeringStyle = 'slider' | 'buttons';
 
 export type TouchControlName = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake';
 
@@ -138,6 +140,8 @@ export interface VehicleState {
   heaveVel: number;
   wheelCompression: [number, number, number, number]; // FL, FR, RL, RR
   impactIntensity: number; // 0..1 last step collision impulse
+  shiftDir: -1 | 0 | 1; // -1 downshift, +1 upshift, 0 none
+  shiftTimer: number; // countdown seconds remaining for active shift transition
   prevX: number;
   prevZ: number;
   zone: 'circuit' | 'plaza' | 'offtrack';

@@ -206,6 +206,13 @@ export default function App() {
     [],
   );
 
+  const handleAnalogSteer = useCallback(
+    (pointerId: number, rawValue: number, active: boolean) => {
+      engineRef.current?.setAnalogSteer(pointerId, rawValue, active);
+    },
+    [],
+  );
+
   const isTouchOrPortrait = isTouchDevice || isPortrait;
 
   const showTouchControls =
@@ -314,6 +321,8 @@ export default function App() {
 
               {showTouchControls && (
                 <TouchControls
+                  steeringStyle={settings.steeringStyle}
+                  onAnalogSteer={handleAnalogSteer}
                   onPointerControl={handlePointerControl}
                   onClearAll={handleClearTouch}
                 />

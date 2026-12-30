@@ -97,9 +97,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         <p className="text-sm sm:text-base text-slate-200/90 max-w-md mb-5 leading-relaxed hud-text-shadow">
-          Nightfall District · Rain-slicked urban circuit and drift plaza.
+          VX-01 V8 Supercar · Nightfall District rain-slicked circuit and drift plaza.
           {bestLap !== null && (
-            <span className="block mt-1 font-mono-num text-amber-300 text-xs sm:text-sm">
+            <span className="block mt-1 font-mono-num text-sky-300 text-xs sm:text-sm">
               Best lap {formatRaceTime(bestLap)}
             </span>
           )}
@@ -110,9 +110,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <button
             type="button"
             onClick={() => onSelectMode(GameMode.TimeTrial)}
-            className={`px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-orange-400 ${
+            className={`px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
               selectedMode === GameMode.TimeTrial
-                ? 'bg-[#f25c2a] text-white'
+                ? 'bg-[#2563eb] text-white'
                 : 'text-slate-200 hover:text-white'
             }`}
           >
@@ -121,9 +121,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <button
             type="button"
             onClick={() => onSelectMode(GameMode.FreeDrive)}
-            className={`px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-orange-400 ${
+            className={`px-4 py-2 rounded-md text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 ${
               selectedMode === GameMode.FreeDrive
-                ? 'bg-[#f25c2a] text-white'
+                ? 'bg-[#2563eb] text-white'
                 : 'text-slate-200 hover:text-white'
             }`}
           >
@@ -138,7 +138,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             data-start="true"
             disabled={launching}
             onClick={onStart}
-            className="px-7 sm:px-9 py-3.5 rounded-lg bg-[#f25c2a] hover:bg-[#ff6e3d] active:scale-[0.98] disabled:opacity-75 text-white font-display font-bold text-2xl tracking-wider uppercase transition-all cursor-pointer shadow-lg shadow-black/40 focus-visible:outline-2 focus-visible:outline-white whitespace-nowrap shrink-0 flex items-center gap-2.5"
+            className="px-7 sm:px-9 py-3.5 rounded-lg bg-[#2563eb] hover:bg-[#3b82f6] active:scale-[0.98] disabled:opacity-75 text-white font-display font-bold text-2xl tracking-wider uppercase transition-all cursor-pointer shadow-lg shadow-black/40 focus-visible:outline-2 focus-visible:outline-white whitespace-nowrap shrink-0 flex items-center gap-2.5"
           >
             {isTouchOrPortrait && <Smartphone className="w-5 h-5" />}
             <span>
@@ -164,7 +164,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       <div className="relative z-10 px-3 sm:px-10 lg:px-14 pb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-200/85 hud-text-shadow">
         {isTouchOrPortrait ? (
           <span>
-            LEFT / RIGHT = STEER · GAS = ACCELERATE · BRAKE = SLOW DOWN / REVERSE · HB = HANDBRAKE / DRIFT
+            DRAG LEFT SLIDER = STEER · GAS = ACCELERATE · BRAKE = SLOW / REVERSE · HB = DRIFT
           </span>
         ) : (
           <span>
