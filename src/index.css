@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --gb-bg: #0c1218;
+  --gb-surface: rgba(12, 18, 26, 0.84);
+  --gb-surface-strong: rgba(10, 15, 22, 0.94);
+  --gb-border: rgba(255, 255, 255, 0.14);
+  --gb-accent: #f25c2a;
+  --gb-accent-hover: #ff6e3d;
+  --gb-amber: #f5b041;
+  --gb-ink: #f4f7fb;
+  --gb-muted: rgba(226, 234, 244, 0.72);
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--gb-bg);
+  color: var(--gb-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65), 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+.touch-btn {
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input[type="range"].gb-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.18);
+  outline: none;
+}
+
+input[type="range"].gb-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--gb-accent);
+  border: 2px solid #fff;
+  cursor: pointer;
+}
+
+input[type="range"].gb-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--gb-accent);
+  border: 2px solid #fff;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

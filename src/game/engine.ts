@@ -1,0 +1,525 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { VehicleAudio } from './audio';
+import { CameraRig } from './cameraRig';
+import { createEnvironment, EnvironmentRig } from './environment';
+import { InputController } from './input';
+import {
+  createLapState,
+  createVehicleState,
+  stepLapLogic,
+  stepVehiclePhysics,
+} from './physics';
+import {
+  GRAPHICS_PROFILES,
+  loadBestLap,
+  saveBestLap,
+  saveSettings,
+} from './settings';
+import { createProceduralTextures, ProceduralTextureSet } from './textures';
+import { TRACK } from './track';
+import {
+  CameraMode,
+  GameMode,
+  GameSettings,
+  GameState,
+  HudSnapshot,
+  LapState,
+  VehicleState,
+} from './types';
+import { createVehicleRig, VehicleRig } from './vehicleVisuals';
+
+export interface EngineCallbacks {
+  onSnapshot: (snap: HudSnapshot) => void;
+  onWebGLFailed: () => void;
+}
+
+const FIXED_DT = 1 / 60;
+
+export function detectSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class GameEngine {
+  private readonly container: HTMLElement;
+  private readonly callbacks: EngineCallbacks;
+  private readonly isSoftwareGl: boolean;
+
+  private renderer: THREE.WebGLRenderer | null = null;
+  private scene: THREE.Scene | null = null;
+  private camera: THREE.PerspectiveCamera | null = null;
+  private sunLight: THREE.DirectionalLight | null = null;
+  private envTex: THREE.Texture | null = null;
+  private textures: ProceduralTextureSet | null = null;
+  private environment: EnvironmentRig | null = null;
+  private vehicleRig: VehicleRig | null = null;
+  private cameraRig: CameraRig | null = null;
+  private audio = new VehicleAudio();
+  private input: InputController;
+
+  private gameState: GameState = GameState.Title;
+  private mode: GameMode = GameMode.TimeTrial;
+  private cameraMode: CameraMode = CameraMode.Chase;
+  private settings: GameSettings;
+  private vehicle: VehicleState = createVehicleState();
+  private lap: LapState;
+
+  private frameId = 0;
+  private isTimeoutFrame = false;
+  private lastTime = 0;
+  private accumulator = 0;
+  private lastSnapshotTime = 0;
+  private disposed = false;
+
+  constructor(
+    container: HTMLElement,
+    initialSettings: GameSettings,
+    initialMode: GameMode,
+    autostart: boolean,
+    callbacks: EngineCallbacks,
+  ) {
+    this.container = container;
+    this.settings = { ...initialSettings };
+    this.mode = initialMode;
+    this.callbacks = callbacks;
+    this.isSoftwareGl = detectSoftwareWebGL();
+    this.lap = createLapState(initialMode, loadBestLap(), 3);
+    this.audio.setMuted(initialSettings.muted);
+
+    this.input = new InputController(
+      {
+        onToggleCamera: () => this.toggleCamera(),
+        onTogglePause: () => {
+          if (this.gameState === GameState.Playing) this.setGameState(GameState.Paused);
+          else if (this.gameState === GameState.Paused) this.setGameState(GameState.Playing);
+        },
+        onRestart: () => {
+          if (this.gameState === GameState.Playing || this.gameState === GameState.Paused || this.gameState === GameState.Finished) {
+            this.restartRun();
+          }
+        },
+        onToggleMute: () => this.updateSettings({ muted: !this.settings.muted }),
+        onStartFromTitle: () => this.startGame(this.mode),
+        onFirstInteraction: () => this.audio.unlock(),
+      },
+      () => this.gameState === GameState.Title,
+    );
+
+    if (autostart) {
+      this.gameState = GameState.Playing;
+    }
+
+    this.syncBodyState();
+    this.initScene();
+  }
+
+  private initScene(): void {
+    const profile = GRAPHICS_PROFILES[this.settings.graphicsPreset];
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !this.isSoftwareGl && profile.antialias,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      this.callbacks.onWebGLFailed();
+      return;
+    }
+
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    const pr = this.isSoftwareGl
+      ? 1
+      : Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
+    renderer.setPixelRatio(pr);
+    renderer.shadowMap.enabled = !this.isSoftwareGl && profile.shadowsEnabled;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    renderer.setSize(w, h);
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.setAttribute('data-testid', 'game-canvas');
+    renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+
+    this.container.innerHTML = '';
+    this.container.appendChild(renderer.domElement);
+    this.renderer = renderer;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xdccfc0);
+    scene.fog = new THREE.FogExp2(0xddd1c3, 0.0023);
+    this.scene = scene;
+
+    const camera = new THREE.PerspectiveCamera(56, w / h, 0.12, profile.drawDistance);
+    this.camera = camera;
+
+    // Studio RoomEnvironment reflection map via PMREMGenerator
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = this.envTex;
+    pmrem.dispose();
+
+    // Procedural PBR textures
+    const textures = createProceduralTextures(renderer.capabilities.getMaxAnisotropy());
+    this.textures = textures;
+
+    // Environment & Terrain
+    const env = createEnvironment(textures, profile);
+    this.environment = env;
+    scene.add(env.group);
+
+    // Outdoor Warm/Cool Lighting Rig
+    const hemi = new THREE.HemisphereLight(0x9ecbf2, 0x6f684e, 0.85);
+    hemi.position.set(0, 120, 0);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.35);
+    sun.position.copy(env.sunDirection).multiplyScalar(140);
+    sun.castShadow = !this.isSoftwareGl && profile.shadowsEnabled;
+    sun.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+    sun.shadow.camera.near = 20;
+    sun.shadow.camera.far = 280;
+    const d = 54;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.03;
+    scene.add(sun);
+    scene.add(sun.target);
+    this.sunLight = sun;
+
+    // Subtle cool rim/fill backlight for car silhouette separation
+    const rimLight = new THREE.DirectionalLight(0x88b4e6, 0.55);
+    rimLight.position.set(-80, 45, -75);
+    scene.add(rimLight);
+
+    // Vehicle Hero Rig
+    const rig = createVehicleRig(textures, this.isSoftwareGl);
+    this.vehicleRig = rig;
+    scene.add(rig.root);
+    rig.update(this.vehicle);
+
+    // Camera Rig
+    const camRig = new CameraRig(camera);
+    this.cameraRig = camRig;
+    if (this.gameState === GameState.Playing) {
+      camRig.snapToVehicle(this.vehicle, this.settings.cameraDistance);
+    } else {
+      camRig.update(0.016, this.gameState, this.cameraMode, this.vehicle, rig, this.settings);
+    }
+
+    // Pre-warm shaders on GPU devices
+    if (!this.isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+
+    this.input.attach();
+    window.addEventListener('resize', this.handleResize);
+    this.emitSnapshot(true);
+
+    this.lastTime = performance.now();
+    this.scheduleNextFrame(false);
+  }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.cancelFrame();
+  };
+
+  private handleContextRestored = (): void => {
+    this.lastTime = performance.now();
+    this.scheduleNextFrame(false);
+  };
+
+  private handleResize = (): void => {
+    if (!this.renderer || !this.camera) return;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    if (w < 10 || h < 10) return;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private syncBodyState(): void {
+    document.body.dataset.state =
+      this.gameState === GameState.Finished ? 'gameover' : this.gameState;
+  }
+
+  public startGame(mode: GameMode): void {
+    this.audio.unlock();
+    this.mode = mode;
+    this.vehicle = createVehicleState(TRACK);
+    this.lap = createLapState(mode, loadBestLap(), 3);
+    this.environment?.resetParticles();
+    this.vehicleRig?.update(this.vehicle);
+    this.cameraRig?.snapToVehicle(this.vehicle, this.settings.cameraDistance);
+    this.input.clearAll();
+    this.setGameState(GameState.Playing);
+    this.emitSnapshot(true);
+  }
+
+  public setMode(mode: GameMode): void {
+    this.mode = mode;
+    if (this.gameState !== GameState.Title) {
+      this.startGame(mode);
+    } else {
+      this.emitSnapshot(true);
+    }
+  }
+
+  public restartRun(): void {
+    this.startGame(this.mode);
+  }
+
+  public setGameState(next: GameState): void {
+    this.gameState = next;
+    this.syncBodyState();
+    if (next === GameState.Paused || next === GameState.Title || next === GameState.Finished) {
+      this.input.clearAll();
+      this.audio.silenceLoops();
+    }
+    this.emitSnapshot(true);
+  }
+
+  public toggleCamera(): void {
+    this.cameraMode =
+      this.cameraMode === CameraMode.Chase ? CameraMode.Cockpit : CameraMode.Chase;
+    this.emitSnapshot(true);
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    this.cameraMode = mode;
+    this.emitSnapshot(true);
+  }
+
+  public setTouchInput(
+    control: 'left' | 'right' | 'throttle' | 'brake' | 'handbrake',
+    active: boolean,
+  ): void {
+    this.input.setTouchControl(control, active);
+  }
+
+  public updateSettings(partial: Partial<GameSettings>): void {
+    const prevPreset = this.settings.graphicsPreset;
+    this.settings = { ...this.settings, ...partial };
+    saveSettings(this.settings);
+    this.audio.setMuted(this.settings.muted);
+
+    if (this.renderer && this.camera && this.sunLight && this.environment && partial.graphicsPreset && partial.graphicsPreset !== prevPreset) {
+      const profile = GRAPHICS_PROFILES[this.settings.graphicsPreset];
+      const pr = this.isSoftwareGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
+      this.renderer.setPixelRatio(pr);
+      const enableShadows = !this.isSoftwareGl && profile.shadowsEnabled;
+      this.renderer.shadowMap.enabled = enableShadows;
+      this.sunLight.castShadow = enableShadows;
+      this.camera.far = profile.drawDistance;
+      this.camera.updateProjectionMatrix();
+      this.environment.applyGraphicsProfile(profile);
+    }
+    this.emitSnapshot(true);
+  }
+
+  private scheduleNextFrame(afterSoftwareDraw: boolean): void {
+    if (this.disposed) return;
+    if (afterSoftwareDraw && this.renderer) {
+      this.isTimeoutFrame = true;
+      const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      if (typeof gl.fenceSync === 'function') {
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          if (this.disposed) {
+            if (sync) gl.deleteSync(sync);
+            return;
+          }
+          const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (state === gl.UNSIGNALED) {
+            this.frameId = window.setTimeout(poll, 5);
+          } else {
+            if (sync) gl.deleteSync(sync);
+            this.frameId = window.setTimeout(this.tick, 80);
+          }
+        };
+        this.frameId = window.setTimeout(poll, 5);
+        return;
+      }
+      this.frameId = window.setTimeout(this.tick, 80);
+      return;
+    }
+    this.isTimeoutFrame = false;
+    this.frameId = window.requestAnimationFrame(this.tick);
+  }
+
+  private cancelFrame(): void {
+    if (this.isTimeoutFrame) {
+      window.clearTimeout(this.frameId);
+    } else {
+      window.cancelAnimationFrame(this.frameId);
+    }
+  }
+
+  private tick = (): void => {
+    if (this.disposed || !this.renderer || !this.scene || !this.camera || !this.environment || !this.vehicleRig || !this.cameraRig) {
+      return;
+    }
+
+    const now = performance.now();
+    const rawDt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+
+    if (this.gameState === GameState.Playing) {
+      this.accumulator += dt;
+      const inp = this.input.getInputState();
+      while (this.accumulator >= FIXED_DT) {
+        const holdLaunch = this.mode === GameMode.TimeTrial && this.lap.countdown > 0;
+        stepVehiclePhysics(this.vehicle, inp, FIXED_DT, holdLaunch, TRACK);
+        const ev = stepLapLogic(this.lap, this.vehicle, this.mode, FIXED_DT, TRACK);
+
+        if (this.vehicle.impactIntensity > 0.08) {
+          this.cameraRig.addTrauma(this.vehicle.impactIntensity * 0.72);
+          this.audio.playImpact(this.vehicle.impactIntensity);
+        }
+        if (ev.countdownTick !== null) {
+          this.audio.playBeep(ev.countdownTick === 0);
+        }
+        if (ev.checkpointPassed) {
+          this.audio.playBeep(false);
+        }
+        if (ev.lapCompleted) {
+          if (this.lap.isNewBest && this.lap.bestLap !== null) {
+            saveBestLap(this.lap.bestLap);
+          }
+          this.audio.playLapChime(ev.raceFinished);
+        }
+        if (ev.raceFinished) {
+          this.setGameState(GameState.Finished);
+        }
+        this.accumulator -= FIXED_DT;
+      }
+      this.audio.update(this.vehicle, true);
+    } else {
+      this.accumulator = 0;
+      this.audio.update(this.vehicle, false);
+    }
+
+    // Keep directional shadow frustum tightly centered around the car for crisp mobile shadows
+    if (this.sunLight && this.sunLight.castShadow) {
+      this.sunLight.position
+        .copy(this.environment.sunDirection)
+        .multiplyScalar(110)
+        .add(this.vehicleRig.root.position);
+      this.sunLight.target.position.copy(this.vehicleRig.root.position);
+      this.sunLight.target.updateMatrixWorld();
+    }
+
+    this.vehicleRig.update(this.vehicle);
+    this.environment.updateGantryLights(
+      this.lap.countdown,
+      this.lap.raceStarted,
+      this.mode === GameMode.TimeTrial,
+    );
+    this.environment.updateParticles(this.camera, this.vehicle, dt);
+    this.cameraRig.update(
+      dt,
+      this.gameState,
+      this.cameraMode,
+      this.vehicle,
+      this.vehicleRig,
+      this.settings,
+    );
+
+    this.renderer.render(this.scene, this.camera);
+
+    // Throttle HUD React updates to ~12 Hz so UI never steals frame budget
+    if (now - this.lastSnapshotTime >= 80) {
+      this.lastSnapshotTime = now;
+      this.emitSnapshot(false);
+    }
+
+    this.scheduleNextFrame(this.isSoftwareGl);
+  };
+
+  private emitSnapshot(force: boolean): void {
+    if (force) this.lastSnapshotTime = performance.now();
+    const speedKmh = Math.round(this.vehicle.speedAbs * 3.6);
+    const gearLabel =
+      this.vehicle.gear === -1
+        ? 'R'
+        : this.vehicle.gear === 0
+          ? 'N'
+          : String(this.vehicle.gear);
+    const driftRad =
+      this.vehicle.speedAbs > 3.5
+        ? Math.atan2(Math.abs(this.vehicle.lateralSpeed), Math.max(1, Math.abs(this.vehicle.speed)))
+        : 0;
+
+    this.callbacks.onSnapshot({
+      gameState: this.gameState,
+      mode: this.mode,
+      cameraMode: this.cameraMode,
+      speedKmh,
+      gearLabel,
+      rpmRatio: Math.max(0, Math.min(1, (this.vehicle.rpm - 900) / 7200)),
+      surface: this.vehicle.surface,
+      zone: this.vehicle.zone,
+      isDrifting: this.vehicle.isDrifting,
+      driftAngleDeg: Math.round((driftRad * 180) / Math.PI),
+      wrongWay: this.lap.wrongWay,
+      countdown: this.lap.countdown,
+      currentLap: this.lap.currentLap,
+      totalLaps: this.lap.totalLaps,
+      lapTimer: this.lap.lapTimer,
+      totalTime: this.lap.totalTime,
+      bestLap: this.lap.bestLap,
+      lastLapTime: this.lap.lastLapTime,
+      lapTimes: [...this.lap.lapTimes],
+      isNewBest: this.lap.isNewBest,
+      checkpointsPassed: this.lap.checkpointsPassed,
+      totalCheckpoints: TRACK.checkpoints.length - 1,
+      lastCheckpointFlash: this.lap.lastCheckpointFlash,
+      lastLapFlash: this.lap.lastLapFlash,
+      carX: this.vehicle.x,
+      carZ: this.vehicle.z,
+      carHeading: this.vehicle.heading,
+    });
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.cancelFrame();
+    this.input.detach();
+    window.removeEventListener('resize', this.handleResize);
+    this.audio.dispose();
+    this.vehicleRig?.dispose();
+    this.environment?.dispose();
+    this.textures?.dispose();
+    this.envTex?.dispose();
+    if (this.renderer) {
+      this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+      this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+      this.renderer.dispose();
+      this.renderer = null;
+    }
+  }
+}

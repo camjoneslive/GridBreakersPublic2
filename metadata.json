@@ -1,0 +1,6 @@
+{
+  "name": "GRIDBREAKER: VELOCITY",
+  "description": "Playable 3D driving demo featuring a closed racing circuit, open drift plaza, dynamic vehicle physics, chase and cockpit cameras, and mobile touch controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

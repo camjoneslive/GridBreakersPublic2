@@ -1,0 +1,225 @@
+import React from 'react';
+import {
+  CameraMode,
+  GameMode,
+  GameSettings,
+  GraphicsPreset,
+  TouchControlsMode,
+} from '../game/types';
+
+interface PauseModalProps {
+  mode: GameMode;
+  cameraMode: CameraMode;
+  settings: GameSettings;
+  onResume: () => void;
+  onRestart: () => void;
+  onChangeMode: (mode: GameMode) => void;
+  onChangeCamera: (cam: CameraMode) => void;
+  onUpdateSettings: (partial: Partial<GameSettings>) => void;
+  onReturnTitle: () => void;
+}
+
+export const PauseModal: React.FC<PauseModalProps> = ({
+  mode,
+  cameraMode,
+  settings,
+  onResume,
+  onRestart,
+  onChangeMode,
+  onChangeCamera,
+  onUpdateSettings,
+  onReturnTitle,
+}) => {
+  return (
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/62"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pause and settings"
+    >
+      <div className="w-full max-w-lg rounded-xl border border-white/15 bg-[#0f1620] p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
+        <div className="flex items-center justify-between gap-4 mb-4">
+          <h2 className="font-display font-bold text-3xl text-white tracking-wide">
+            Paused
+          </h2>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onResume}
+              className="px-4 py-2 rounded-lg bg-[#f25c2a] hover:bg-[#ff6e3d] text-white text-sm font-semibold cursor-pointer transition-colors"
+            >
+              Resume
+            </button>
+            <button
+              type="button"
+              onClick={onRestart}
+              className="px-3.5 py-2 rounded-lg border border-white/15 hover:bg-white/10 text-slate-100 text-sm font-medium cursor-pointer transition-colors"
+            >
+              Restart
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-4 text-sm">
+          {/* Driving Mode */}
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
+            <span className="text-slate-300 font-medium">Mode</span>
+            <div className="inline-flex p-0.5 rounded-lg bg-black/35 border border-white/10">
+              {([
+                [GameMode.TimeTrial, 'Time Trial'],
+                [GameMode.FreeDrive, 'Free Drive'],
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onChangeMode(val)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                    mode === val
+                      ? 'bg-[#f25c2a] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Camera Perspective */}
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
+            <span className="text-slate-300 font-medium">Camera</span>
+            <div className="inline-flex p-0.5 rounded-lg bg-black/35 border border-white/10">
+              {([
+                [CameraMode.Chase, 'Third-Person'],
+                [CameraMode.Cockpit, 'Cockpit'],
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onChangeCamera(val)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                    cameraMode === val
+                      ? 'bg-[#f25c2a] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Camera Distance & Sensitivity */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/10">
+            <label className="block">
+              <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                <span>Chase Distance</span>
+                <span className="font-mono-num text-white">
+                  {Math.round(settings.cameraDistance * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.8}
+                max={1.45}
+                step={0.05}
+                value={settings.cameraDistance}
+                onChange={(e) =>
+                  onUpdateSettings({ cameraDistance: Number(e.target.value) })
+                }
+                className="gb-slider"
+              />
+            </label>
+            <label className="block">
+              <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                <span>Camera Follow</span>
+                <span className="font-mono-num text-white">
+                  {Math.round(settings.cameraSensitivity * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.5}
+                max={1.5}
+                step={0.05}
+                value={settings.cameraSensitivity}
+                onChange={(e) =>
+                  onUpdateSettings({ cameraSensitivity: Number(e.target.value) })
+                }
+                className="gb-slider"
+              />
+            </label>
+          </div>
+
+          {/* Graphics Quality Preset */}
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
+            <span className="text-slate-300 font-medium">Graphics</span>
+            <div className="inline-flex p-0.5 rounded-lg bg-black/35 border border-white/10">
+              {([
+                [GraphicsPreset.Performance, 'Performance'],
+                [GraphicsPreset.Balanced, 'Balanced'],
+                [GraphicsPreset.Quality, 'Quality'],
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onUpdateSettings({ graphicsPreset: val })}
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                    settings.graphicsPreset === val
+                      ? 'bg-[#f25c2a] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Touch Controls Toggle */}
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/10">
+            <span className="text-slate-300 font-medium">Touch Controls</span>
+            <div className="inline-flex p-0.5 rounded-lg bg-black/35 border border-white/10">
+              {([
+                [TouchControlsMode.Auto, 'Auto'],
+                [TouchControlsMode.On, 'On'],
+                [TouchControlsMode.Off, 'Off'],
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => onUpdateSettings({ touchControls: val })}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                    settings.touchControls === val
+                      ? 'bg-[#f25c2a] text-white'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Bottom actions */}
+          <div className="flex items-center justify-between pt-3 border-t border-white/10">
+            <button
+              type="button"
+              onClick={onReturnTitle}
+              className="text-xs font-medium text-slate-300 hover:text-white underline underline-offset-4 cursor-pointer"
+            >
+              Return to Title
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ muted: !settings.muted })}
+              className="text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+            >
+              Audio: {settings.muted ? 'Muted' : 'On'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

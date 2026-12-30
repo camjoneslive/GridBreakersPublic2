@@ -1,0 +1,341 @@
+import React, { useMemo } from 'react';
+import {
+  Camera,
+  Pause,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { TRACK } from '../game/track';
+import { CameraMode, GameMode, HudSnapshot } from '../game/types';
+import { formatRaceTime } from './format';
+
+interface HudProps {
+  snap: HudSnapshot;
+  muted: boolean;
+  showTouchControls: boolean;
+  onToggleCamera: () => void;
+  onToggleMute: () => void;
+  onRestart: () => void;
+  onPause: () => void;
+}
+
+export const Hud: React.FC<HudProps> = ({
+  snap,
+  muted,
+  showTouchControls,
+  onToggleCamera,
+  onToggleMute,
+  onRestart,
+  onPause,
+}) => {
+  // Precompute normalized SVG path for the live circuit minimap
+  const mapGeom = useMemo(() => {
+    const pts = TRACK.minimapPoints;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of pts) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    // Include drift plaza south bounds so map frames full playable venue
+    maxZ = Math.max(maxZ, 102);
+    const pad = 16;
+    const spanX = maxX - minX + pad * 2;
+    const spanZ = maxZ - minZ + pad * 2;
+    const size = 108;
+    const scale = size / Math.max(spanX, spanZ);
+    const offX = (size - spanX * scale) * 0.5;
+    const offZ = (size - spanZ * scale) * 0.5;
+
+    const toSvg = (wx: number, wz: number): [number, number] => [
+      (wx - minX + pad) * scale + offX,
+      (wz - minZ + pad) * scale + offZ,
+    ];
+
+    const d =
+      pts
+        .map(([x, z], idx) => {
+          const [sx, sy] = toSvg(x, z);
+          return `${idx === 0 ? 'M' : 'L'}${sx.toFixed(1)},${sy.toFixed(1)}`;
+        })
+        .join(' ') + ' Z';
+
+    const [pLeft, pTop] = toSvg(-36, 40);
+    const [pRight, pBottom] = toSvg(60, 100);
+    const [sfX, sfY] = toSvg(16, 0);
+
+    return { d, size, toSvg, plaza: { x: pLeft, y: pTop, w: pRight - pLeft, h: pBottom - pTop }, sfX, sfY };
+  }, []);
+
+  const [carMx, carMy] = mapGeom.toSvg(snap.carX, snap.carZ);
+  const rpmSegments = 16;
+  const activeRpm = Math.round(snap.rpmRatio * rpmSegments);
+
+  const countdownLabel =
+    snap.countdown > 0 ? String(Math.ceil(snap.countdown)) : '';
+
+  return (
+    <div
+      className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5"
+      aria-label="Racing HUD"
+    >
+      {/* Top Perimeter Row */}
+      <div className="flex items-start justify-between gap-3">
+        {/* Top-Left: Mode / Lap / Timer Cluster + Minimap */}
+        <div className="flex items-start gap-2.5 sm:gap-3">
+          {/* Compact Track Minimap */}
+          <div className="hidden xs:block sm:block rounded-lg border border-white/15 bg-[#0c121a]/82 p-1.5">
+            <svg
+              viewBox={`0 0 ${mapGeom.size} ${mapGeom.size}`}
+              className="w-20 h-20 sm:w-24 sm:h-24"
+              aria-hidden="true"
+            >
+              {/* Drift Plaza footprint */}
+              <rect
+                x={mapGeom.plaza.x}
+                y={mapGeom.plaza.y}
+                width={mapGeom.plaza.w}
+                height={mapGeom.plaza.h}
+                rx="4"
+                fill="rgba(245, 176, 65, 0.16)"
+                stroke="rgba(245, 176, 65, 0.5)"
+                strokeWidth="1"
+              />
+              {/* Circuit spline */}
+              <path
+                d={mapGeom.d}
+                fill="none"
+                stroke="rgba(244, 247, 251, 0.72)"
+                strokeWidth="4.2"
+                strokeLinejoin="round"
+              />
+              {/* Start/Finish marker */}
+              <circle cx={mapGeom.sfX} cy={mapGeom.sfY} r="3" fill="#ffffff" />
+              {/* Player vehicle dot */}
+              <circle
+                cx={carMx}
+                cy={carMy}
+                r="4.2"
+                fill="#f25c2a"
+                stroke="#ffffff"
+                strokeWidth="1.4"
+              />
+            </svg>
+          </div>
+
+          {/* Timing & Lap Readout */}
+          {snap.mode === GameMode.TimeTrial ? (
+            <div className="rounded-lg border border-white/15 bg-[#0c121a]/82 px-3.5 py-2 min-w-[164px]">
+              <div className="flex items-baseline justify-between gap-4">
+                <div>
+                  <div className="text-[10px] font-medium tracking-wider text-slate-300/80 uppercase">
+                    Lap
+                  </div>
+                  <div
+                    className="font-display font-bold text-2xl sm:text-3xl leading-none text-white tabular-nums"
+                    data-testid="hud-lap"
+                  >
+                    {snap.currentLap}
+                    <span className="text-base text-slate-400 font-medium">
+                      /{snap.totalLaps}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] font-medium tracking-wider text-slate-300/80 uppercase">
+                    Gate
+                  </div>
+                  <div className="font-mono-num text-sm font-semibold text-amber-300">
+                    {snap.checkpointsPassed}/{snap.totalCheckpoints}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-1.5 pt-1.5 border-t border-white/10">
+                <div
+                  className="font-mono-num text-lg sm:text-xl font-bold text-white leading-tight"
+                  data-testid="hud-timer"
+                >
+                  {formatRaceTime(snap.lapTimer)}
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-300/80 mt-0.5 font-mono-num">
+                  <span>Best</span>
+                  <span className="text-amber-300">
+                    {formatRaceTime(snap.bestLap)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-white/15 bg-[#0c121a]/82 px-3.5 py-2">
+              <div className="text-[10px] font-medium tracking-wider text-slate-300/80 uppercase">
+                Free Drive
+              </div>
+              <div className="font-display font-bold text-xl sm:text-2xl leading-tight text-white">
+                {snap.zone === 'plaza'
+                  ? 'Drift Plaza'
+                  : snap.zone === 'circuit'
+                    ? 'Main Circuit'
+                    : 'Off Track'}
+              </div>
+              {snap.isDrifting && snap.driftAngleDeg >= 8 && (
+                <div className="text-xs font-mono-num font-semibold text-amber-300 mt-0.5">
+                  Slip {snap.driftAngleDeg}°
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right: Compact Utility Icon Buttons */}
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`Switch camera (currently ${snap.cameraMode === CameraMode.Chase ? 'third-person' : 'cockpit'})`}
+            title="Switch Camera (C)"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleCamera();
+            }}
+            className="h-10 px-2.5 sm:px-3 rounded-lg border border-white/15 bg-[#0c121a]/82 hover:bg-[#192330] text-white flex items-center gap-1.5 text-xs font-semibold cursor-pointer transition-colors"
+          >
+            <Camera className="w-4 h-4" />
+            <span className="hidden sm:inline whitespace-nowrap">
+              {snap.cameraMode === CameraMode.Chase ? 'Chase' : 'Cockpit'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+            title="Mute / Unmute (M)"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleMute();
+            }}
+            className="w-10 h-10 rounded-lg border border-white/15 bg-[#0c121a]/82 hover:bg-[#192330] text-white flex items-center justify-center cursor-pointer transition-colors"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Restart session"
+            title="Restart (R)"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onRestart();
+            }}
+            className="w-10 h-10 rounded-lg border border-white/15 bg-[#0c121a]/82 hover:bg-[#192330] text-white flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Pause game"
+            title="Pause (P / Esc)"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onPause();
+            }}
+            className="w-10 h-10 rounded-lg border border-white/15 bg-[#0c121a]/82 hover:bg-[#192330] text-white flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Transient Center-Upper Event Cues */}
+      <div className="absolute inset-x-0 top-16 sm:top-20 flex flex-col items-center pointer-events-none gap-2">
+        {snap.mode === GameMode.TimeTrial && countdownLabel !== '' && (
+          <div
+            className="font-display font-bold italic text-7xl sm:text-8xl text-white hud-text-shadow"
+            data-testid="countdown"
+          >
+            {countdownLabel}
+          </div>
+        )}
+        {snap.wrongWay && (
+          <div className="px-4 py-1.5 rounded-md bg-red-600/92 text-white font-display font-bold text-xl tracking-wider uppercase">
+            Wrong Way
+          </div>
+        )}
+        {!snap.wrongWay && snap.lastLapFlash > 0 && snap.lastLapTime !== null && (
+          <div className="px-4 py-1.5 rounded-md bg-[#0c121a]/90 border border-amber-400/60 text-amber-300 font-display font-bold text-lg tracking-wide">
+            Lap {formatRaceTime(snap.lastLapTime)}
+            {snap.isNewBest ? ' · Best' : ''}
+          </div>
+        )}
+        {!snap.wrongWay && snap.lastLapFlash <= 0 && snap.lastCheckpointFlash > 0 && (
+          <div className="px-3.5 py-1 rounded-md bg-[#0c121a]/85 border border-white/20 text-white font-display font-semibold text-base tracking-wide">
+            Checkpoint {snap.checkpointsPassed}/{snap.totalCheckpoints}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Perimeter Speedometer Cluster */}
+      <div
+        className={`flex items-end ${
+          showTouchControls ? 'justify-center pb-2 sm:pb-1' : 'justify-end'
+        }`}
+      >
+        <div className="rounded-lg border border-white/15 bg-[#0c121a]/84 px-4 py-2.5 min-w-[168px]">
+          <div className="flex items-end justify-between gap-4">
+            <div>
+              <div
+                className="font-display font-bold text-5xl sm:text-6xl leading-[0.88] text-white tabular-nums"
+                data-testid="hud-speed"
+              >
+                {snap.speedKmh}
+              </div>
+              <div className="text-[10px] font-medium tracking-widest text-slate-300/80 uppercase mt-1">
+                km/h
+              </div>
+            </div>
+            <div className="text-right pb-0.5">
+              <div className="text-[10px] font-medium tracking-widest text-slate-300/80 uppercase">
+                Gear
+              </div>
+              <div
+                className={`font-display font-bold text-4xl leading-none tabular-nums ${
+                  snap.gearLabel === 'R' ? 'text-amber-300' : 'text-[#f25c2a]'
+                }`}
+                data-testid="hud-gear"
+              >
+                {snap.gearLabel}
+              </div>
+            </div>
+          </div>
+
+          {/* Segmented RPM bar */}
+          <div className="flex items-center gap-[3px] mt-2.5" aria-hidden="true">
+            {Array.from({ length: rpmSegments }).map((_, i) => {
+              const lit = i < activeRpm;
+              const color =
+                i >= 13 ? '#ef4444' : i >= 10 ? '#f5b041' : '#f25c2a';
+              return (
+                <div
+                  key={i}
+                  className="h-1.5 flex-1 rounded-[1px]"
+                  style={{
+                    backgroundColor: lit ? color : 'rgba(255,255,255,0.14)',
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
