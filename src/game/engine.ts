@@ -38,6 +38,13 @@ import {
   stepStuntSimulation,
   StuntWorldRig,
 } from './stuntWorld';
+import {
+  createRealityLabSystem,
+  RealityLabSystem,
+  triggerRagdoll,
+} from './realityLab/realityLabWorld';
+import { ReplayCameraAngle } from './realityLab/experimentCore';
+import { clampToFacilityBounds, sampleFacilityTerrain } from './realityLab/environmentCore';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
 import { TRACK } from './track';
 import {
@@ -98,6 +105,8 @@ export class GameEngine {
   private environment: EnvironmentRig | null = null;
   private shiftWorld: ShiftWorldRig | null = null;
   private stuntWorld: StuntWorldRig | null = null;
+  private realityLab: RealityLabSystem | null = null;
+  private labVirtualMove = { fwd: 0, turn: 0, sprint: false };
   private garageStage: GarageStageRig | null = null;
   private rain: RainSystem | null = null;
   private pipeline: CinematicPipeline | null = null;
@@ -176,6 +185,15 @@ export class GameEngine {
         onStartFromTitle: () => this.startGame(this.mode),
         onSkipCinematic: () => this.skipCinematic(),
         onFirstInteraction: () => this.audio.unlock(),
+        onLabInteract: () => {
+          if (this.mode === GameMode.RealityLab && this.gameState === GameState.Playing) this.labInteract();
+        },
+        onLabCrouch: () => {
+          if (this.mode === GameMode.RealityLab && this.gameState === GameState.Playing) this.labTogglePosture('crouch');
+        },
+        onLabProne: () => {
+          if (this.mode === GameMode.RealityLab && this.gameState === GameState.Playing) this.labTogglePosture('prone');
+        },
       },
       () => this.gameState === GameState.Title,
     );
@@ -264,6 +282,12 @@ export class GameEngine {
     stuntWorld.group.visible = false;
     this.stuntWorld = stuntWorld;
     scene.add(stuntWorld.group);
+
+    // 3b. GRIDBREAKER: REALITY LAB Experimental Facility
+    const lab = createRealityLabSystem();
+    lab.group.visible = false;
+    this.realityLab = lab;
+    scene.add(lab.group);
 
     // 4. Interactive 3D Garage Showroom
     const garageStage = createGarageStage();
@@ -446,7 +470,8 @@ export class GameEngine {
     const inGarage = this.gameState === GameState.Garage;
     const inShift = !inGarage && this.gameState !== GameState.Title && this.mode === GameMode.Shift;
     const inStunt = !inGarage && this.gameState !== GameState.Title && this.mode === GameMode.Stunt;
-    const inNightfall = !inGarage && !inShift && !inStunt;
+    const inLab = !inGarage && this.gameState !== GameState.Title && this.mode === GameMode.RealityLab;
+    const inNightfall = !inGarage && !inShift && !inStunt && !inLab;
 
     if (this.environment) this.environment.group.visible = inNightfall;
     if (this.rain) this.rain.mesh.visible = inNightfall;
@@ -456,6 +481,7 @@ export class GameEngine {
 
     if (this.shiftWorld) this.shiftWorld.group.visible = inShift;
     if (this.stuntWorld) this.stuntWorld.group.visible = inStunt;
+    if (this.realityLab) this.realityLab.group.visible = inLab;
     if (this.garageStage) this.garageStage.group.visible = inGarage;
 
     if (this.scene && this.scene.background instanceof THREE.Color && this.scene.fog instanceof THREE.FogExp2) {
@@ -475,6 +501,10 @@ export class GameEngine {
         this.scene.background.setHex(0x3b8fd8);
         this.scene.fog.color.setHex(0x8cc9f0);
         this.scene.fog.density = 0.0022;
+      } else if (inLab) {
+        this.scene.background.setHex(0x9cb6ce);
+        this.scene.fog.color.setHex(0xbdcfde);
+        this.scene.fog.density = 0.0042;
       }
     }
 
@@ -507,6 +537,17 @@ export class GameEngine {
       this.targetRideHeight = 0;
       this.targetTerrainVisual = 0;
       this.stuntWorld?.reset(loadBestStuntScore());
+    } else if (mode === GameMode.RealityLab) {
+      v.x = 6;
+      v.z = 0;
+      v.prevX = 6;
+      v.prevZ = 0;
+      v.y = 0;
+      v.heading = -Math.PI * 0.5;
+      v.surface = SurfaceType.Asphalt;
+      this.targetRideHeight = 0;
+      this.targetTerrainVisual = 0;
+      this.realityLab?.resetExperiment(v);
     } else {
       this.targetRideHeight = 0;
       this.targetTerrainVisual = 0;
@@ -634,9 +675,82 @@ export class GameEngine {
   }
 
   public toggleCamera(): void {
+    if (this.mode === GameMode.RealityLab && this.realityLab) {
+      this.realityLab.toggleCameraView();
+      this.emitSnapshot(true);
+      return;
+    }
     this.cameraMode =
       this.cameraMode === CameraMode.Chase ? CameraMode.Cockpit : CameraMode.Chase;
     this.emitSnapshot(true);
+  }
+
+  public labInteract(): void {
+    if (!this.realityLab) return;
+    this.realityLab.tryInteract(this.vehicle);
+    this.emitSnapshot(true);
+  }
+
+  public labTogglePosture(mode: 'crouch' | 'prone'): void {
+    this.realityLab?.togglePosture(mode);
+    this.emitSnapshot(true);
+  }
+
+  public labTogglePause(): void {
+    if (!this.realityLab) return;
+    this.realityLab.recorder.paused = !this.realityLab.recorder.paused;
+    this.emitSnapshot(true);
+  }
+
+  public labSetSpeed(scale: number): void {
+    if (!this.realityLab) return;
+    this.realityLab.recorder.speedScale = scale;
+    this.emitSnapshot(true);
+  }
+
+  public labToggleReplay(): void {
+    if (!this.realityLab) return;
+    const rec = this.realityLab.recorder;
+    if (rec.replaying) {
+      rec.replaying = false;
+    } else if (rec.frames.length > 0) {
+      rec.replaying = true;
+      rec.replayTime = 0;
+      rec.paused = false;
+    }
+    this.emitSnapshot(true);
+  }
+
+  public labSetReplayCamera(cam: ReplayCameraAngle): void {
+    if (!this.realityLab) return;
+    this.realityLab.recorder.replayCamera = cam;
+    this.emitSnapshot(true);
+  }
+
+  public labToggleDiagnostics(): void {
+    if (!this.realityLab) return;
+    this.realityLab.recorder.showDiagnostics = !this.realityLab.recorder.showDiagnostics;
+    this.emitSnapshot(true);
+  }
+
+  public labReset(): void {
+    if (!this.realityLab) return;
+    this.realityLab.resetExperiment(this.vehicle);
+    this.emitSnapshot(true);
+  }
+
+  public labTriggerRagdollTest(): void {
+    if (!this.realityLab) return;
+    const target = this.realityLab.roster[1] ?? this.realityLab.roster[0]; // bump NPC or Cam
+    if (target) {
+      triggerRagdoll(target, 4.5, 2.4, 2.8, 0.9);
+      this.audio.playImpact(0.35);
+    }
+    this.emitSnapshot(true);
+  }
+
+  public labSetVirtualMove(fwd: number, turn: number, sprint: boolean): void {
+    this.labVirtualMove = { fwd, turn, sprint };
   }
 
   public setCameraMode(mode: CameraMode): void {
@@ -849,6 +963,63 @@ export class GameEngine {
             this.resetVehicleForMode(GameMode.Stunt);
             this.cameraRig.snapToVehicle(this.vehicle, this.settings.cameraDistance);
           }
+        } else if (this.mode === GameMode.RealityLab && this.realityLab) {
+          const lab = this.realityLab;
+          const cam = lab.roster[0];
+          const turnKey =
+            (this.input.isKeyDown('KeyD') || this.input.isKeyDown('ArrowRight') ? 1 : 0) -
+            (this.input.isKeyDown('KeyA') || this.input.isKeyDown('ArrowLeft') ? 1 : 0) +
+            this.labVirtualMove.turn;
+          const fwdKey =
+            (this.input.isKeyDown('KeyW') || this.input.isKeyDown('ArrowUp') ? 1 : 0) -
+            (this.input.isKeyDown('KeyS') || this.input.isKeyDown('ArrowDown') ? 1 : 0) +
+            this.labVirtualMove.fwd;
+
+          if (lab.controllingVehicle && !lab.recorder.paused && !lab.recorder.replaying) {
+            const vt = sampleFacilityTerrain(this.vehicle.x, this.vehicle.z);
+            const dmg = lab.vehicleDamage;
+            const biasedSteer = inp.steer + dmg.steeringPullBias;
+            stepVehiclePhysics(
+              this.vehicle,
+              { ...inp, steer: Math.max(-1, Math.min(1, biasedSteer)) },
+              FIXED_DT * lab.recorder.speedScale,
+              false,
+              TRACK,
+              {
+                induction: this.vehicleConfig.induction,
+                surfaceOverride: {
+                  grip: vt.spec.grip * dmg.gripMultiplier,
+                  drag: vt.spec.drag,
+                  rumble: vt.spec.rumble,
+                },
+                skipCircuitCollisions: true,
+                maxSpeedOverride: 55 * dmg.powerMultiplier,
+              },
+            );
+            this.vehicle.y = vt.y;
+            const clamped = clampToFacilityBounds(this.vehicle.x, this.vehicle.z, 2.4);
+            if (clamped.hitWall) {
+              this.vehicle.x = clamped.x;
+              this.vehicle.z = clamped.z;
+              this.vehicle.vx *= -0.25;
+              this.vehicle.vz *= -0.25;
+            }
+          } else if (!lab.controllingVehicle && cam && !cam.isRagdoll) {
+            cam.yaw += turnKey * 2.4 * FIXED_DT * lab.recorder.speedScale;
+          }
+
+          lab.stepSimulation(
+            FIXED_DT,
+            {
+              moveForward: Math.max(-1, Math.min(1, fwdKey)),
+              moveRight: 0,
+              sprint: this.input.isKeyDown('ShiftLeft') || this.input.isKeyDown('ShiftRight') || this.labVirtualMove.sprint,
+              jump: this.input.isKeyDown('Space'),
+            },
+            this.vehicle,
+            () => this.audio.playImpact(0.18),
+            (intensity) => this.audio.playImpact(intensity),
+          );
         } else {
           // Flagship NIGHTFALL Velocity Circuit (Time Trial / Free Drive)
           const holdLaunch = this.mode === GameMode.TimeTrial && this.lap.countdown > 0;
@@ -907,9 +1078,11 @@ export class GameEngine {
         }
       } else if (this.mode === GameMode.Stunt && this.stuntWorld) {
         this.stuntWorld.updateVisuals(this.elapsedTime);
+      } else if (this.mode === GameMode.RealityLab && this.realityLab) {
+        this.realityLab.updateVisuals(this.elapsedTime, this.vehicle, this.vehicleRig.root);
       }
 
-      this.audio.update(this.vehicle, true);
+      this.audio.update(this.vehicle, this.mode !== GameMode.RealityLab || Boolean(this.realityLab?.controllingVehicle));
     } else {
       this.accumulator = 0;
       copyVehicleState(this.vehicle, this.renderVehicle);
@@ -921,6 +1094,8 @@ export class GameEngine {
 
     if (this.gameState === GameState.Garage && this.garageStage) {
       this.garageStage.updateCamera(this.camera, dt);
+    } else if (this.mode === GameMode.RealityLab && this.realityLab && this.gameState !== GameState.Title) {
+      this.realityLab.updateCamera(this.camera, dt, this.renderVehicle, this.settings.cameraDistance);
     } else {
       if (this.moonLight && this.moonLight.visible && this.moonLight.castShadow) {
         this.moonLight.position
@@ -1041,6 +1216,10 @@ export class GameEngine {
               this.renderer.info.render.triangles,
             )
           : null,
+      realityLab:
+        this.mode === GameMode.RealityLab && this.realityLab
+          ? this.realityLab.getSnapshot(this.vehicle)
+          : null,
     });
   }
 
@@ -1065,6 +1244,7 @@ export class GameEngine {
     this.environment?.dispose();
     this.shiftWorld?.dispose();
     this.stuntWorld?.dispose();
+    this.realityLab?.dispose();
     this.garageStage?.dispose();
     this.textures?.dispose();
     this.envTex?.dispose();

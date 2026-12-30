@@ -1,0 +1,876 @@
+# GRIDBREAKER: REALITY LAB
+## MASTER IMPLEMENTATION PROMPT — FOUNDATION UPDATE
+
+You are developing GRIDBREAKER: REALITY LAB, a realistic, immersive, playable physics-testing environment.
+
+This is not simply a vehicle crash simulator or a developer debug scene. It is a polished, interactive experimental facility where the player can explore, drive vehicles, interact with objects, observe autonomous NPCs, create physical experiments and test the behavior of a simulated world.
+
+The long-term objective is to develop reusable simulation technology that can eventually benefit the wider GRIDBREAKER game collection.
+
+Your task is to inspect the existing project, understand its architecture, and implement the foundation described below.
+
+---
+
+# 1. CRITICAL DEVELOPMENT RULES
+
+Before modifying anything:
+
+1. Inspect the existing project structure, dependencies, rendering pipeline, physics implementation, controls and current functionality.
+2. Identify existing systems that can be reused or improved.
+3. Preserve working functionality and existing project conventions.
+4. Do not unnecessarily replace working architecture or introduce duplicate systems.
+5. Avoid implementing everything as one enormous, tightly coupled system.
+6. Build modular, independently testable simulation components.
+7. Do not use fake visual effects as substitutes for actual physical interactions.
+8. Do not leave major features represented by nonfunctional buttons, placeholder objects or misleading UI.
+9. Keep the application playable throughout development.
+10. Fix existing issues that directly interfere with the new systems.
+
+Prioritize a working, stable, visually polished foundation over a large collection of unfinished features.
+
+Do not claim a feature is complete unless it is implemented and verified.
+
+# 2. THE WORLD AND FACILITY
+
+Create a connected, realistic industrial experimental facility.
+
+The facility should contain:
+
+- A central vehicle testing arena.
+- Material destruction testing areas.
+- A vehicle suspension and off-road course.
+- A rollover and stability testing area.
+- A water testing basin.
+- An interactive structure and obstacle area.
+- An inspection garage.
+- Observation platforms and industrial facility buildings.
+
+The environment should feel like a real experimental research facility rather than a collection of floating test objects.
+
+Visual direction:
+- Cinematic industrial architecture.
+- Realistic concrete, steel, glass and painted surfaces.
+- Detailed ground materials.
+- Natural lighting and shadows.
+- Industrial signage and markings.
+- Atmospheric depth.
+- Appropriate environmental sound.
+- Realistic particle effects for impacts, dust, debris and water.
+
+Make the environment visually impressive without sacrificing performance.
+
+# 3. PLAYABLE MAIN CHARACTER — CAM
+
+Create the primary playable character, Cam.
+
+Use the user's supplied photograph as the visual reference if available to the implementation environment.
+
+Appearance:
+- Muscular build.
+- Full beard.
+- Sunglasses.
+- Army fatigues.
+- Recognizable facial and body characteristics from the reference.
+
+Do not substitute a generic soldier if the supplied reference is accessible.
+
+Character requirements:
+
+- Full skeletal rig.
+- Proper joint hierarchy.
+- Hands and fingers.
+- Facial rigging where supported.
+- Natural body proportions.
+- Realistic foot placement.
+- Natural movement transitions.
+
+Required movement:
+- Idle and look around.
+- Walk.
+- Jog.
+- Sprint.
+- Turn.
+- Jump.
+- Crouch.
+- Crawl.
+- Kneel.
+- Go prone.
+- Stand up.
+- Climb and navigate obstacles.
+- Enter and exit vehicles.
+
+CAMERA MODES:
+
+Third-person:
+- Smooth follow camera.
+- Full character visible.
+- Natural camera positioning.
+- Collision-aware camera.
+- Adjustable camera distance.
+
+First-person:
+- Correct eye-level perspective.
+- Visible arms and hands.
+- Natural interaction positioning.
+- Proper camera movement.
+- No unnecessary clipping.
+- Correct vehicle entry and exit transitions.
+
+Allow switching between first-person and third-person without resetting gameplay or losing character state.
+
+# 4. FOUR PERMANENT AUTONOMOUS NPCS
+
+Create exactly four permanent NPCs in the initial facility.
+
+They should have individual appearances, clothing, personalities and designated primary roles.
+
+All NPCs must use the same underlying character rigging, animation, movement, collision and ragdoll technology as Cam.
+
+Do not create four completely separate character systems.
+
+## NPC 01 — DRIVER
+Male.
+
+Primary responsibilities:
+- Independently enter and exit vehicles.
+- Drive around the facility.
+- Navigate obstacles.
+- Test vehicle steering and suspension.
+- Drive across different terrain.
+- Perform vehicle collision experiments.
+- Test vehicle-to-vehicle and vehicle-to-structure impacts.
+
+The driver should behave autonomously and should not require constant player commands.
+
+## NPC 02 — WEAPONS TESTER
+Female.
+
+Primary responsibilities:
+- Pick up and carry weapons.
+- Handle weapons naturally.
+- Aim at designated targets.
+- Fire and reload.
+- Test hand positioning and finger rigging.
+- Test weapon handling animations.
+- Test recoil and character response.
+
+Weapons should operate as fictional game equipment within the testing environment.
+
+## NPC 03 — CAM'S COMPANION
+Female.
+
+Create an attractive, athletic, confident brunette female soldier with an original identity.
+
+The requested general character vibe is inspired by Lucia from GTA, but create an original face, appearance and design rather than copying that character.
+
+Appearance:
+- Attractive, distinctive face.
+- Expressive eyes.
+- Athletic build.
+- Stylish fitted tactical clothing.
+- Military boots.
+- Natural body language.
+- Confident personality.
+
+Primary responsibilities:
+- Follow Cam naturally.
+- Walk and jog to keep up.
+- Catch up when she falls behind.
+- Navigate obstacles and uneven terrain.
+- Enter vehicles when Cam enters.
+- Exit vehicles when Cam exits.
+- Resume following Cam.
+- Participate in collision and ragdoll testing.
+
+She must behave like an actual companion, not simply teleport behind the player.
+
+## NPC 04 — ENGINEER / INTERACTION TESTER
+Male.
+
+Give him a distinct utility/engineering appearance, with appropriate tactical clothing and equipment.
+
+Primary responsibilities:
+- Pick up physical objects.
+- Carry and move objects.
+- Push and drop objects.
+- Open and close doors.
+- Operate switches and mechanisms.
+- Test climbing and obstacle navigation.
+- Interact with physical structures.
+- Participate in collision experiments.
+
+## SHARED NPC BEHAVIOR
+
+All four NPCs must remain permanently present.
+
+Each NPC should have:
+- A persistent identity.
+- A primary role.
+- Autonomous movement.
+- Basic awareness of nearby characters and objects.
+- Collision awareness.
+- Ability to recover after falling.
+- Natural idle behavior.
+- Appropriate reactions to environmental events.
+
+NPCs should not endlessly repeat obvious scripted loops or stand motionless when their environment offers useful activities.
+
+Their primary roles should guide behavior without preventing them from participating in other experiments.
+
+Do not build an unnecessarily complicated NPC management interface.
+
+# 5. SHARED CHARACTER PHYSICS AND RAGDOLL
+
+This is a major priority.
+
+Build a shared character physics system for Cam and all four NPCs.
+
+Required capabilities:
+- Physical body-part collision.
+- Joint constraints and limits.
+- Realistic body mass distribution.
+- Center-of-gravity handling.
+- Momentum and rotational forces.
+- Balance and recovery.
+- Animation-to-ragdoll transitions.
+- Ragdoll-to-animation recovery.
+
+Characters should transition from normal animation into physical reactions when impacts exceed their balance or control limits.
+
+Test scenarios:
+
+1. Two characters walking into each other.
+2. Two characters running into each other.
+3. Shoulder collisions.
+4. Characters knocking each other off balance.
+5. One character falling into another.
+6. Multiple characters falling together.
+7. Characters tripping over fallen bodies.
+8. Ragdoll bodies rolling across the ground.
+9. Characters recovering after collisions.
+10. Collisions on slopes, stairs and uneven terrain.
+
+Avoid:
+- Characters passing through each other.
+- Excessive bouncing.
+- Explosive physics reactions.
+- Joint snapping.
+- Uncontrolled jitter.
+- Instant teleportation during recovery.
+
+Impacts should account for body mass, velocity, posture, direction and contact location.
+
+# 6. VEHICLE PHYSICS AND DAMAGE
+
+Create one fully functional, drivable test vehicle for the initial implementation.
+
+The vehicle should have:
+- Acceleration.
+- Braking.
+- Steering.
+- Suspension.
+- Wheel rotation.
+- Tire grip.
+- Weight transfer.
+- Realistic center of gravity.
+- Rollover behavior.
+- Collision damage.
+
+Use a modular, soft-body-inspired vehicle architecture.
+
+Where practical, implement structural nodes, constraints, deformation thresholds and breakable connections.
+
+Do not attempt an unnecessarily expensive full soft-body simulation if it makes the project unstable.
+
+## Vehicle damage zones
+
+Bumpers:
+- Crush.
+- Bend.
+- Detach where appropriate.
+
+Hood:
+- Fold.
+- Deform.
+- Open or become displaced.
+
+Doors:
+- Bend.
+- Jam.
+- Detach where appropriate.
+
+Wheels and suspension:
+- Misalignment.
+- Suspension damage.
+- Changes in handling.
+- Wheel and tire damage.
+
+Glass:
+- Cracking.
+- Shattering.
+- Appropriate fragment behavior.
+
+Engine:
+- Damage states.
+- Mechanical performance changes.
+
+Chassis:
+- Structural deformation.
+- Progressive damage.
+
+Damage must affect actual vehicle behavior.
+
+For example, damaged suspension should change steering, stability or handling rather than only changing the appearance.
+
+Build damage around physical impact locations and severity.
+
+# 7. VEHICLE-TO-CHARACTER COLLISIONS
+
+This is essential.
+
+Test vehicle impacts against:
+- Stationary characters.
+- Walking characters.
+- Jogging characters.
+- Sprinting characters.
+- Characters in different postures.
+- Multiple characters.
+- Characters falling against vehicles.
+
+Test:
+- Front impacts.
+- Rear impacts.
+- Side impacts.
+- Different vehicle speeds.
+- Different vehicle masses.
+- Different character masses.
+- Different collision directions.
+
+The collision response must use the shared character physics system.
+
+Characters must react to the physical impact rather than playing a generic canned animation.
+
+Do not allow vehicles to pass through characters.
+
+Do not use exaggerated arcade knockback.
+
+Ensure collisions remain stable when multiple characters and vehicles are involved.
+
+# 8. MATERIAL DESTRUCTION LABORATORY
+
+Build a material system where physical properties determine collision and destruction behavior.
+
+Initial materials:
+
+1. Drywall.
+2. Wood.
+3. Brick.
+4. Concrete.
+5. Steel.
+6. Glass.
+7. Rubber.
+8. Plastic.
+9. Aluminum.
+10. Stone.
+11. Fabric.
+12. Composite/reinforced material.
+
+Each material should have configurable properties:
+
+- Density.
+- Mass.
+- Hardness.
+- Strength.
+- Elasticity.
+- Flexibility.
+- Friction.
+- Deformation threshold.
+- Breakage threshold.
+- Fragment behavior.
+
+## Material behavior
+
+Drywall:
+- Cracking.
+- Puncturing.
+- Breaking away from framing.
+
+Wood:
+- Bending.
+- Splintering.
+- Breaking.
+- Flying fragments.
+
+Brick:
+- Individual bricks detaching.
+- Fracturing.
+- Scattering.
+
+Concrete:
+- Surface cracking.
+- Chipping.
+- Progressive structural damage.
+- Collapse when support is compromised.
+
+Steel:
+- Bending.
+- Buckling.
+- Deformation.
+- Breakage when thresholds are exceeded.
+
+Glass:
+- Cracking.
+- Shattering.
+- Fragment generation.
+
+Rubber:
+- Compression.
+- Rebound.
+- Friction interaction.
+
+Plastic:
+- Flexing.
+- Cracking.
+- Breaking.
+
+Aluminum:
+- Bending.
+- Deformation.
+- Structural failure.
+
+Stone:
+- Chipping.
+- Fracturing.
+- Breaking.
+
+Fabric:
+- Stretching.
+- Tearing.
+- Flexible movement.
+
+Composite:
+- Reinforcement-dependent deformation and failure.
+
+## STRUCTURAL INTEGRITY
+
+Material breakage and structural collapse must be separate concepts.
+
+Build structures using connected components where practical.
+
+Support beams, joints, framing and load distribution should influence whether a structure remains standing.
+
+If a critical support is damaged, connected sections should respond to the loss of support.
+
+Do not simply play a prebuilt collapse animation.
+
+Use physical constraints, damage thresholds and progressive failure.
+
+## MULTIPLE COLLISION SOURCES
+
+All material systems should respond consistently to:
+- Vehicles.
+- Characters.
+- Falling objects.
+- Moving objects.
+- Environmental forces.
+
+The same material should not behave like concrete in one system and rubber in another.
+
+# 9. WATER AND FLUID TESTING
+
+Build an initial water testing zone.
+
+Required behavior:
+- Water surface.
+- Ripples.
+- Waves where appropriate.
+- Splashing.
+- Water displacement.
+- Droplets.
+- Foam.
+- Flow around obstacles.
+- Floating objects.
+- Sinking objects.
+- Basic currents.
+
+Test vehicles driving through water.
+
+Vehicle water interactions should include:
+- Water displacement around tires.
+- Splash effects.
+- Wet surface traction changes.
+- Braking changes where appropriate.
+
+Test characters:
+- Walking through shallow water.
+- Falling into water.
+- Moving through water.
+- Interacting with floating objects and debris.
+
+Prioritize stable, efficient fluid approximations over expensive simulation that causes performance problems.
+
+The visual response should be convincing even where the underlying fluid simulation is simplified.
+
+# 10. TERRAIN AND ENVIRONMENTAL PHYSICS
+
+Create multiple terrain surfaces:
+
+- Asphalt.
+- Concrete.
+- Mud.
+- Sand.
+- Gravel.
+- Grass.
+- Rock.
+- Snow.
+- Ice.
+
+Create terrain features:
+- Slopes.
+- Ramps.
+- Ditches.
+- Uneven surfaces.
+- Trenches.
+- Obstacles.
+
+Terrain must affect:
+- Tire traction.
+- Braking.
+- Steering.
+- Suspension.
+- Character movement.
+- Foot placement.
+- Balance.
+
+Characters should adapt their movement to the environment rather than walking through terrain as though every surface is flat.
+
+Future-ready environmental systems should support rain, wind, dust, smoke and other weather effects without making them prerequisites for the first playable milestone.
+
+# 11. INTERACTIVE FACILITY
+
+Make the facility genuinely interactive.
+
+Required:
+- Doors that open and close.
+- Objects that can be picked up.
+- Objects that can be carried.
+- Objects that can be dropped.
+- Objects that can be pushed.
+- Switches and mechanisms.
+- Physical obstacles.
+- Interactive test equipment.
+
+The engineer NPC should use these systems autonomously.
+
+Cam should be able to interact with important objects through intuitive contextual controls.
+
+Interactions should have proper animations and physical consequences.
+
+# 12. EXPERIMENT AND REPLAY SYSTEM
+
+Build an experiment system that makes the facility useful for repeatable testing.
+
+Required controls:
+- Pause.
+- Resume.
+- Reset experiment.
+- Simulation speed.
+- Slow motion.
+- Camera switching.
+- Replay recorded experiment.
+
+Where practical, allow:
+- First-person replay.
+- Third-person replay.
+- Side camera.
+- Front camera.
+- Overhead camera.
+- Free inspection camera.
+
+Record relevant experiment information:
+- Initial conditions.
+- Object states.
+- Vehicle state.
+- Character state.
+- Simulation settings.
+- Important collision events.
+- Damage events.
+
+Create a useful replay mechanism that allows experiments to be reproduced and inspected.
+
+Do not present a replay as deterministic if the implementation cannot reproduce the original simulation state accurately.
+
+## BASIC EXPERIMENT METRICS
+
+Display useful optional diagnostic information:
+- FPS.
+- Frame time.
+- Active physics objects.
+- Collision events.
+- Impact velocity.
+- Damage state.
+- Structural failures.
+- Physics stability warnings.
+
+Keep the normal gameplay interface clean. Diagnostic information should be accessible without permanently cluttering the screen.
+
+# 13. CAMERA AND GAMEPLAY PRESENTATION
+
+Make the experience feel like a polished game.
+
+Requirements:
+- Smooth camera movement.
+- Responsive controls.
+- Natural character-camera interaction.
+- Good vehicle camera behavior.
+- Camera collision handling.
+- Cinematic replay views.
+- Useful inspection angles.
+
+Support desktop and mobile.
+
+Mobile:
+- Landscape-oriented gameplay.
+- Intuitive movement controls.
+- Clear interaction buttons.
+- Responsive vehicle controls.
+- Comfortable camera control.
+- Fullscreen gameplay where supported.
+
+Desktop:
+- Keyboard and mouse controls.
+- Mouse camera control.
+- Responsive interaction.
+- Vehicle controls.
+
+Do not break existing working controls while implementing new functionality.
+
+# 14. PERFORMANCE AND STABILITY
+
+Performance is a core requirement, not an optional final optimization.
+
+Target a stable experience on both desktop and lower-powered mobile hardware.
+
+Implement where appropriate:
+
+- Spatial partitioning.
+- Distance-based simulation detail.
+- Object pooling.
+- Efficient collision filtering.
+- Efficient debris management.
+- Limited active rigid-body counts.
+- Adaptive visual effects.
+- Efficient shadows and lighting.
+- Reduced simulation detail for distant objects.
+- Proper cleanup of inactive objects.
+
+Prioritize detailed physics around Cam, active NPCs, vehicles and current experiments.
+
+Do not simulate every distant object at maximum detail.
+
+Prevent:
+- Memory leaks.
+- Unbounded debris accumulation.
+- Physics explosions.
+- Frame-rate collapse.
+- Camera stutter.
+- Unnecessary continuous allocations.
+- Repeated creation of duplicate physics objects.
+
+Maintain smooth camera and character movement, even when the surrounding simulation is busy.
+
+# 15. MODULAR REUSABLE ARCHITECTURE
+
+Build the simulation technology as reusable components.
+
+Recommended logical modules:
+
+CHARACTER CORE
+- Rigging.
+- Locomotion.
+- Collision.
+- Ragdoll.
+- Recovery.
+
+VEHICLE CORE
+- Vehicle movement.
+- Suspension.
+- Tires.
+- Damage.
+- Structural deformation.
+
+MATTER CORE
+- Material properties.
+- Collision response.
+- Fracture.
+- Structural integrity.
+
+ENVIRONMENT CORE
+- Terrain.
+- Water.
+- Surface interaction.
+- Weather foundations.
+
+INTERACTION CORE
+- Doors.
+- Objects.
+- Switches.
+- Mechanisms.
+
+EXPERIMENT CORE
+- Recording.
+- Replay.
+- Slow motion.
+- Measurements.
+
+These are architectural responsibilities, not instructions to create unnecessary files or duplicate existing modules.
+
+Reuse existing project systems whenever appropriate.
+
+The technology should eventually be reusable in other GRIDBREAKER projects, including VELOCITY and WASTELAND.
+
+Do not force every game to load the entire Reality Lab runtime.
+
+# 16. VISUAL QUALITY
+
+The result must look and feel like a modern, polished experimental simulation game.
+
+Focus on:
+- High-quality vehicle materials.
+- Detailed character models.
+- Natural animations.
+- Convincing destruction.
+- Detailed environmental surfaces.
+- Realistic lighting.
+- Shadows.
+- Reflections where performance allows.
+- Dust and debris.
+- Water splashes.
+- Impact effects.
+- Industrial architecture.
+
+Use effects to enhance actual physical events.
+
+For example:
+- Dust should appear when a surface is struck.
+- Debris should originate from the damaged structure.
+- Sparks should occur where appropriate.
+- Glass fragments should come from the damaged glass.
+- Water splashes should correspond to actual object-water interaction.
+
+Do not sacrifice physical correctness for spectacle.
+
+# 17. IMPLEMENTATION PRIORITIES
+
+Implement in controlled phases, keeping the project runnable after each phase.
+
+PHASE 1 — PLAYABLE FOUNDATION
+- Facility environment.
+- Cam character.
+- First-person and third-person modes.
+- Four permanent NPCs.
+- Shared character movement.
+- One drivable vehicle.
+- Basic collision systems.
+- Functional desktop and mobile controls.
+
+PHASE 2 — PHYSICAL INTERACTIONS
+- NPC-to-NPC collisions.
+- Cam-to-NPC collisions.
+- Character ragdoll.
+- Recovery.
+- Vehicle-to-character collisions.
+- Object interaction.
+
+PHASE 3 — MATERIAL TESTING
+- Drywall.
+- Wood.
+- Brick.
+- Concrete.
+- Steel.
+- Glass.
+- Material properties.
+- Progressive destruction.
+- Structural integrity.
+
+PHASE 4 — VEHICLE DAMAGE
+- Deformation.
+- Damage zones.
+- Suspension damage.
+- Wheel and tire behavior.
+- Mechanical performance changes.
+- Damage inspection.
+
+PHASE 5 — ENVIRONMENTAL TESTING
+- Water.
+- Terrain.
+- Surface interaction.
+- Environmental effects.
+
+PHASE 6 — EXPERIMENT TOOLS
+- Pause and simulation speed.
+- Slow motion.
+- Recording and replay.
+- Camera angles.
+- Diagnostic information.
+
+Prioritize the foundation and the most important interactions. If time or implementation constraints prevent everything from being completed in one pass, finish the current phase properly and leave a clear, functional foundation for the next phase.
+
+# 18. REQUIRED TESTING
+
+After implementation:
+
+1. Run the available build process.
+2. Run TypeScript checks if configured.
+3. Run existing automated tests.
+4. Add targeted tests for new simulation logic.
+5. Verify that the application launches.
+6. Verify that the player can move.
+7. Verify that both camera modes work.
+8. Verify all four NPCs appear and retain their designated roles.
+9. Verify the companion follows Cam.
+10. Verify the driver can operate the vehicle.
+11. Verify character collisions.
+12. Verify ragdoll transitions and recovery.
+13. Verify vehicle-to-character collision behavior.
+14. Verify material-specific destruction.
+15. Verify object interaction.
+16. Check performance and stability.
+
+Do not report a test as passed if it was not actually executed.
+
+Provide a concise implementation report identifying:
+- What was implemented.
+- What existing systems were preserved.
+- What new systems were created.
+- What tests were run and their results.
+- Any remaining limitations.
+- Any recommended next improvements.
+
+# FINAL CREATIVE DIRECTION
+
+GRIDBREAKER: REALITY LAB should feel like an experimental playground where almost everything can be tested.
+
+Cam should be able to walk around, drive vehicles, interact with the environment and observe the four NPCs performing their roles.
+
+The player should be able to create collisions between vehicles, characters, structures and objects, then inspect what happened.
+
+The four NPCs should make the facility feel alive, not like an empty testing map.
+
+The materials should behave differently.
+
+The vehicle should physically respond to damage.
+
+The characters should react to collisions naturally.
+
+Water and terrain should affect the simulation.
+
+The facility should look cinematic and feel like a finished game rather than a technical prototype.
+
+MOST IMPORTANTLY: BUILD REAL INTERACTIONS, NOT JUST VISUAL ILLUSIONS.
+
+Our development loop is:
+
+PLAY → OBSERVE → IMPROVE → RETEST.
+
+Build the foundation carefully, protect existing functionality, prioritize stability, and make GRIDBREAKER: REALITY LAB the reusable physics and simulation proving ground for the future of GRIDBREAKER.

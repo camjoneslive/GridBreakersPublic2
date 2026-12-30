@@ -14,6 +14,9 @@ export interface InputCallbacks {
   onStartFromTitle: () => void;
   onSkipCinematic: () => boolean;
   onFirstInteraction: () => void;
+  onLabInteract?: () => void;
+  onLabCrouch?: () => void;
+  onLabProne?: () => void;
 }
 
 /**
@@ -158,6 +161,10 @@ export class InputController {
     return false;
   }
 
+  public isKeyDown(code: string): boolean {
+    return this.keys.has(code);
+  }
+
   public getInputState(): InputState {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const dt =
@@ -268,6 +275,12 @@ export class InputController {
       this.callbacks.onRestart();
     } else if (code === 'KeyM') {
       this.callbacks.onToggleMute();
+    } else if (code === 'KeyE') {
+      this.callbacks.onLabInteract?.();
+    } else if (code === 'KeyZ' || code === 'ControlLeft') {
+      this.callbacks.onLabCrouch?.();
+    } else if (code === 'KeyX') {
+      this.callbacks.onLabProne?.();
     }
 
     this.keys.add(code);

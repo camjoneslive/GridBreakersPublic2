@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, Flame, Settings, Smartphone, Wrench } from 'lucide-react';
+import { Compass, Flame, FlaskConical, Settings, Smartphone, Wrench } from 'lucide-react';
 import { formatRaceTime } from './format';
 import { GameMode } from '../game/types';
 
@@ -74,7 +74,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       </div>
 
       {/* Primary Left-Aligned Main Hub */}
-      <div className="relative z-10 flex-1 flex flex-col justify-center px-3 sm:px-10 lg:px-14 max-w-2xl">
+      <div className="relative z-10 flex-1 flex flex-col justify-center px-3 sm:px-10 lg:px-14 max-w-4xl">
         <div className="mb-3 sm:mb-4">
           <svg
             viewBox="0 0 420 112"
@@ -111,8 +111,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </svg>
         </div>
 
-        <p className="text-xs sm:text-sm text-slate-200/90 max-w-md mb-4 leading-relaxed hud-text-shadow">
-          VX-01 V8 Supercar · Nightfall Circuit, SHIFT Multi-Terrain &amp; Toybox Stunt Worlds.
+        <p className="text-xs sm:text-sm text-slate-200/90 max-w-xl mb-4 leading-relaxed hud-text-shadow">
+          VX-01 V8 Supercar · Nightfall Circuit, SHIFT, Stunt Worlds &amp; Reality Lab.
           {bestLap !== null && (
             <span className="block mt-1 font-mono-num text-sky-300 text-xs">
               Best lap {formatRaceTime(bestLap)}
@@ -146,14 +146,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </button>
         </div>
 
-        {/* Launch Row: Primary Velocity + SHIFT + STUNT WORLDS */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2.5">
+        {/* Launch Row: Primary Velocity + SHIFT + STUNT WORLDS + REALITY LAB */}
+        <div className="pointer-events-auto flex flex-wrap lg:flex-nowrap items-center gap-2.5">
           <button
             type="button"
             data-start="true"
             disabled={launching}
             onClick={onStart}
-            className="px-6 sm:px-8 py-3 rounded-lg bg-[#2563eb] hover:bg-[#3b82f6] active:scale-[0.98] disabled:opacity-75 text-white font-display font-bold text-xl sm:text-2xl tracking-wider uppercase transition-all cursor-pointer shadow-lg shadow-black/40 whitespace-nowrap shrink-0 flex items-center gap-2"
+            className="px-6 sm:px-7 py-2.5 sm:py-3 rounded-lg bg-[#2563eb] hover:bg-[#3b82f6] active:scale-[0.98] disabled:opacity-75 text-white font-display font-bold text-xl sm:text-2xl tracking-wider uppercase transition-all cursor-pointer shadow-lg shadow-black/40 whitespace-nowrap shrink-0 flex items-center gap-2"
           >
             {isTouchOrPortrait && <Smartphone className="w-4 h-4" />}
             <span>
@@ -173,7 +173,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             type="button"
             data-testid="launch-shift"
             onClick={() => onStartMode(GameMode.Shift)}
-            className="px-4 py-3 rounded-lg border border-amber-400/45 bg-[#1b1409]/88 hover:bg-[#2c2110] text-amber-200 font-display font-bold text-lg tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            className="px-3.5 py-2.5 sm:py-3 rounded-lg border border-amber-400/45 bg-[#1b1409]/88 hover:bg-[#2c2110] text-amber-200 font-display font-bold text-base sm:text-lg tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
           >
             <Compass className="w-4 h-4 text-amber-300" />
             <span>Shift</span>
@@ -183,10 +183,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             type="button"
             data-testid="launch-stunt"
             onClick={() => onStartMode(GameMode.Stunt)}
-            className="px-4 py-3 rounded-lg border border-cyan-400/45 bg-[#0a1822]/88 hover:bg-[#122b3d] text-cyan-200 font-display font-bold text-lg tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
+            className="px-3.5 py-2.5 sm:py-3 rounded-lg border border-cyan-400/45 bg-[#0a1822]/88 hover:bg-[#122b3d] text-cyan-200 font-display font-bold text-base sm:text-lg tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
           >
             <Flame className="w-4 h-4 text-cyan-300" />
             <span>Stunt Worlds</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="launch-lab"
+            onClick={() => onStartMode(GameMode.RealityLab)}
+            className="px-3.5 py-2.5 sm:py-3 rounded-lg border border-emerald-400/45 bg-[#0a1c17]/88 hover:bg-[#12332a] text-emerald-200 font-display font-bold text-base sm:text-lg tracking-wider uppercase transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
+          >
+            <FlaskConical className="w-4 h-4 text-emerald-300" />
+            <span>Reality Lab</span>
           </button>
         </div>
 

@@ -3,6 +3,7 @@ import { RotateCw } from 'lucide-react';
 import { GarageModal } from './components/GarageModal';
 import { Hud } from './components/Hud';
 import { PauseModal } from './components/PauseModal';
+import { RealityLabHud } from './components/RealityLabHud';
 import { ResultsModal } from './components/ResultsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
@@ -43,11 +44,13 @@ function readInitialQueryParams(): { autostart: boolean; mode: GameMode } {
         ? GameMode.Shift
         : modeParam === 'stunt'
           ? GameMode.Stunt
-          : modeParam === 'timetrial'
-            ? GameMode.TimeTrial
-            : autostart
-              ? GameMode.FreeDrive
-              : GameMode.TimeTrial;
+          : modeParam === 'realitylab'
+            ? GameMode.RealityLab
+            : modeParam === 'timetrial'
+              ? GameMode.TimeTrial
+              : autostart
+                ? GameMode.FreeDrive
+                : GameMode.TimeTrial;
   return { autostart, mode };
 }
 
@@ -104,6 +107,7 @@ export default function App() {
     stunt: null,
     cinematic: null,
     perf: null,
+    realityLab: null,
   }));
 
   useEffect(() => {
@@ -339,22 +343,47 @@ export default function App() {
 
           {snap.gameState === GameState.Playing && (
             <>
-              <Hud
-                snap={snap}
-                muted={settings.muted}
-                showTouchControls={showTouchControls}
-                fullscreenSupported={fullscreenSupported}
-                isFullscreen={isFullscreen}
-                onToggleCamera={() => engineRef.current?.toggleCamera()}
-                onToggleMute={() => handleUpdateSettings({ muted: !settings.muted })}
-                onToggleFullscreen={handleToggleFullscreen}
-                onRestart={() => engineRef.current?.restartRun()}
-                onPause={() => {
-                  engineRef.current?.clearTouchInputs();
-                  engineRef.current?.setGameState(GameState.Paused);
-                }}
-                onSkipCinematic={() => engineRef.current?.skipCinematic()}
-              />
+              {snap.mode === GameMode.RealityLab && snap.realityLab ? (
+                <RealityLabHud
+                  snap={snap.realityLab}
+                  showTouchControls={showTouchControls}
+                  onInteract={() => engineRef.current?.labInteract()}
+                  onToggleCamera={() => engineRef.current?.toggleCamera()}
+                  onToggleCrouch={() => engineRef.current?.labTogglePosture('crouch')}
+                  onToggleProne={() => engineRef.current?.labTogglePosture('prone')}
+                  onTogglePause={() => engineRef.current?.labTogglePause()}
+                  onSetSpeed={(scale) => engineRef.current?.labSetSpeed(scale)}
+                  onToggleReplay={() => engineRef.current?.labToggleReplay()}
+                  onSetReplayCamera={(cam) => engineRef.current?.labSetReplayCamera(cam)}
+                  onToggleDiagnostics={() => engineRef.current?.labToggleDiagnostics()}
+                  onResetLab={() => engineRef.current?.labReset()}
+                  onRagdollTest={() => engineRef.current?.labTriggerRagdollTest()}
+                  onPauseMenu={() => {
+                    engineRef.current?.clearTouchInputs();
+                    engineRef.current?.setGameState(GameState.Paused);
+                  }}
+                  onVirtualMove={(fwd, turn, sprint) =>
+                    engineRef.current?.labSetVirtualMove(fwd, turn, sprint)
+                  }
+                />
+              ) : (
+                <Hud
+                  snap={snap}
+                  muted={settings.muted}
+                  showTouchControls={showTouchControls}
+                  fullscreenSupported={fullscreenSupported}
+                  isFullscreen={isFullscreen}
+                  onToggleCamera={() => engineRef.current?.toggleCamera()}
+                  onToggleMute={() => handleUpdateSettings({ muted: !settings.muted })}
+                  onToggleFullscreen={handleToggleFullscreen}
+                  onRestart={() => engineRef.current?.restartRun()}
+                  onPause={() => {
+                    engineRef.current?.clearTouchInputs();
+                    engineRef.current?.setGameState(GameState.Paused);
+                  }}
+                  onSkipCinematic={() => engineRef.current?.skipCinematic()}
+                />
+              )}
 
               {showRotateBanner && (
                 <div
@@ -375,15 +404,16 @@ export default function App() {
                 </div>
               )}
 
-              {showTouchControls && (
-                <TouchControls
-                  steeringStyle={settings.steeringStyle}
-                  onAnalogSteer={handleAnalogSteer}
-                  onAnalogPedal={handleAnalogPedal}
-                  onPointerControl={handlePointerControl}
-                  onClearAll={handleClearTouch}
-                />
-              )}
+              {showTouchControls &&
+                (snap.mode !== GameMode.RealityLab || snap.realityLab?.controllingVehicle) && (
+                  <TouchControls
+                    steeringStyle={settings.steeringStyle}
+                    onAnalogSteer={handleAnalogSteer}
+                    onAnalogPedal={handleAnalogPedal}
+                    onPointerControl={handlePointerControl}
+                    onClearAll={handleClearTouch}
+                  />
+                )}
             </>
           )}
 

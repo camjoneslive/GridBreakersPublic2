@@ -1,5 +1,6 @@
 import type { EngineInduction } from './vehicleConfig';
 import type { PerfStats } from './perfGovernor';
+import type { RealityLabSnapshot } from './realityLab/realityLabWorld';
 
 export enum GameState {
   Title = 'title',
@@ -14,6 +15,7 @@ export enum GameMode {
   TimeTrial = 'timetrial',
   Shift = 'shift',
   Stunt = 'stunt',
+  RealityLab = 'realitylab',
 }
 
 export enum CameraMode {
@@ -251,4 +253,5 @@ export interface HudSnapshot {
   stunt: StuntSnapshot | null;
   cinematic: CinematicSnapshot | null;
   perf: PerfStats | null;
+  realityLab?: RealityLabSnapshot | null;
 }

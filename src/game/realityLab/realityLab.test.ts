@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  createInitialRoster,
+  resolveCharacterCollisions,
+  stepCharacterPhysics,
+  triggerRagdoll,
+} from './characterCore';
+import {
+  clampToFacilityBounds,
+  isPointInWater,
+  LAB_SURFACES,
+  sampleFacilityTerrain,
+  WATER_BASIN,
+} from './environmentCore';
+import {
+  createExperimentRecorder,
+  getReplayFrameAt,
+  recordExperimentFrame,
+  resetExperimentRecorder,
+} from './experimentCore';
+import {
+  createFacilityInteractions,
+  findNearestInteraction,
+  resetFacilityInteractions,
+  stepFacilityInteractions,
+} from './interactionCore';
+import {
+  applyMaterialImpact,
+  createDebrisPool,
+  createDefaultFacilityPanels,
+  MATTER_SPECS,
+  resetStructuralPanels,
+  stepDebrisPool,
+  stepStructuralPanels,
+} from './matterCore';
+import {
+  applyVehicleZoneDamage,
+  createVehicleDamageState,
+  resolveVehicleCharacterCollisions,
+} from './vehicleDamageCore';
+import { SurfaceType, VehicleState } from '../types';
+
+function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
+  return {
+    x: 0,
+    z: 0,
+    y: 0,
+    vx: 0,
+    vz: 0,
+    vy: 0,
+    heading: 0,
+    visualPitch: 0,
+    visualRoll: 0,
+    angularVel: 0,
+    speed: 0,
+    speedAbs: 0,
+    lateralSpeed: 0,
+    steerAngle: 0,
+    wheelSpin: 0,
+    gear: 1,
+    rpm: 1200,
+    boostBar: 0,
+    throttleApplied: 0,
+    brakeApplied: 0,
+    isBraking: false,
+    isReversing: false,
+    isDrifting: false,
+    isAirborne: false,
+    slipRatio: 0,
+    surface: SurfaceType.Asphalt,
+    pitch: 0,
+    roll: 0,
+    heave: 0,
+    pitchVel: 0,
+    rollVel: 0,
+    heaveVel: 0,
+    wheelCompression: [0, 0, 0, 0],
+    impactIntensity: 0,
+    shiftDir: 0,
+    shiftTimer: 0,
+    prevX: 0,
+    prevZ: 0,
+    zone: 'circuit',
+    rideHeightOffset: 0,
+    terrainVisualBlend: 0,
+    ...overrides,
+  };
+}
+
+describe('Matter Core', () => {
+  it('defines all 12 distinct physical materials', () => {
+    const ids = Object.keys(MATTER_SPECS);
+    assert.equal(ids.length, 12);
+    assert.ok(MATTER_SPECS.steel.strength > MATTER_SPECS.concrete.strength);
+    assert.ok(MATTER_SPECS.concrete.strength > MATTER_SPECS.wood.strength);
+    assert.ok(MATTER_SPECS.wood.strength > MATTER_SPECS.glass.strength);
+    assert.ok(MATTER_SPECS.wood.buoyancyFactor > 1);
+    assert.ok(MATTER_SPECS.steel.buoyancyFactor < 1);
+  });
+
+  it('deforms glass easily, pools debris, and propagates load-bearing collapse', () => {
+    const panels = createDefaultFacilityPanels();
+    const pool = createDebrisPool(64);
+    const glass = panels.find((p) => p.id === 'mat-glass')!;
+    const glassHit = applyMaterialImpact(panels, glass, 30, 1, 0, 'test', pool);
+    assert.equal(glassHit.broke, true);
+    assert.ok(glassHit.spawnedDebris > 0);
+
+    const activeAfterStep = stepDebrisPool(pool, 0.016, () => 0);
+    assert.ok(activeAfterStep > 0);
+
+    const colL = panels.find((p) => p.id === 'rig-col-l')!;
+    const colR = panels.find((p) => p.id === 'rig-col-r')!;
+    const beam = panels.find((p) => p.id === 'rig-beam-top')!;
+    const firstCol = applyMaterialImpact(panels, colL, 180, 1, 0, 'vehicle', pool);
+    assert.equal(firstCol.broke, true);
+    assert.equal(beam.collapsed, false, 'beam stays standing on remaining column');
+
+    const secondCol = applyMaterialImpact(panels, colR, 180, 1, 0, 'vehicle', pool);
+    assert.equal(secondCol.collapsedNeighbors, 1);
+    assert.equal(beam.collapsed, true);
+
+    const startY = beam.y;
+    stepStructuralPanels(panels, 0.05);
+    assert.ok(beam.y < startY, 'unsupported beam falls under gravity');
+
+    resetStructuralPanels(panels);
+    assert.equal(beam.collapsed, false);
+    assert.equal(colL.broken, false);
+    assert.equal(colL.health, 1);
+  });
+});
+
+describe('Environment Core', () => {
+  it('defines all 9 terrain surfaces with differentiated grip and balance', () => {
+    assert.equal(Object.keys(LAB_SURFACES).length, 9);
+    assert.ok(LAB_SURFACES.asphalt.grip > LAB_SURFACES.mud.grip);
+    assert.ok(LAB_SURFACES.mud.grip > LAB_SURFACES.ice.grip);
+    assert.ok(LAB_SURFACES.ice.balanceMult < LAB_SURFACES.concrete.balanceMult);
+  });
+
+  it('samples asphalt arena, off-road strips, ramp slope, and water basin', () => {
+    assert.equal(sampleFacilityTerrain(0, 0).surface, 'asphalt');
+    assert.equal(sampleFacilityTerrain(5, 22).surface, 'mud');
+    assert.equal(sampleFacilityTerrain(5, 26).surface, 'sand');
+    assert.equal(sampleFacilityTerrain(5, 30).surface, 'rock');
+    assert.equal(sampleFacilityTerrain(5, 34).surface, 'snow');
+    assert.equal(sampleFacilityTerrain(5, 38).surface, 'ice');
+    assert.equal(sampleFacilityTerrain(-45, 0).surface, 'grass');
+
+    const centerWaterX = (WATER_BASIN.minX + WATER_BASIN.maxX) * 0.5;
+    const centerWaterZ = (WATER_BASIN.minZ + WATER_BASIN.maxZ) * 0.5;
+    assert.equal(isPointInWater(centerWaterX, centerWaterZ), true);
+    const wSample = sampleFacilityTerrain(centerWaterX, centerWaterZ);
+    assert.equal(wSample.inWater, true);
+    assert.ok(wSample.waterDepth > 0.5);
+
+    const cl = clampToFacilityBounds(120, -120);
+    assert.equal(cl.hitWall, true);
+    assert.ok(cl.x < 54 && cl.z > -46);
+  });
+});
+
+describe('Character Core', () => {
+  it('creates Cam and 4 permanent autonomous NPCs with shared rig state', () => {
+    const roster = createInitialRoster();
+    assert.equal(roster.length, 5);
+    assert.equal(roster[0].id, 'cam');
+    assert.deepEqual(
+      roster.slice(1).map((c) => c.name),
+      ['Marcus', 'Maya', 'Elena', 'Devon'],
+    );
+  });
+
+  it('steps locomotion, ragdoll impulse/constraints, and smooth recovery', () => {
+    const [cam] = createInitialRoster();
+    cam.yaw = 0;
+    const startX = cam.x;
+    for (let i = 0; i < 20; i++) {
+      stepCharacterPhysics(
+        cam,
+        { moveForward: 1, moveRight: 0, sprint: true, jump: false },
+        0.05,
+      );
+    }
+    assert.ok(cam.x > startX + 2);
+    assert.equal(cam.posture, 'sprint');
+
+    triggerRagdoll(cam, 5.5, 2.2, 0.5, 0.8);
+    assert.equal(cam.isRagdoll, true);
+    for (let i = 0; i < 80; i++) {
+      stepCharacterPhysics(cam, { moveForward: 0, moveRight: 0, sprint: false, jump: false }, 0.04);
+    }
+    assert.equal(cam.isRagdoll, false, 'character recovers from ragdoll after settling');
+    assert.ok(Number.isFinite(cam.x) && Number.isFinite(cam.y) && Number.isFinite(cam.z));
+  });
+
+  it('resolves character shoulder collisions and tripping over fallen bodies', () => {
+    const [cam, marcus] = createInitialRoster();
+    cam.x = 0;
+    cam.z = 0;
+    cam.vx = 5.5;
+    cam.vz = 0;
+    marcus.x = 0.55;
+    marcus.z = 0;
+    marcus.vx = 0;
+    marcus.vz = 0;
+    triggerRagdoll(marcus, 0, 0, 0);
+    const events = resolveCharacterCollisions([cam, marcus]);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].triggeredRagdoll, true);
+    assert.equal(cam.isRagdoll, true, 'running into fallen body trips character');
+  });
+});
+
+describe('Vehicle Damage & Collision Core', () => {
+  it('applies directional 9-zone damage with steering pull and power loss', () => {
+    const dmg = createVehicleDamageState();
+    applyVehicleZoneDamage(dmg, 0, 1, 0, 18);
+    assert.ok(dmg.frontBumper > 0);
+    assert.ok(dmg.hood > 0);
+    assert.ok(dmg.engine > 0);
+    assert.ok(dmg.powerMultiplier < 1);
+
+    applyVehicleZoneDamage(dmg, 0, 0, 1, 14);
+    assert.ok(dmg.rightDoor > 0);
+    assert.ok(dmg.steeringPullBias > 0);
+    assert.ok(dmg.gripMultiplier < 1);
+    assert.ok(dmg.totalDamagePct > 0);
+  });
+
+  it('triggers physical ragdoll on vehicle-to-character impact without clipping', () => {
+    const roster = createInitialRoster();
+    const target = roster[1];
+    target.x = 2.6;
+    target.z = 0;
+    target.vx = 0;
+    target.vz = 0;
+    const veh = makeVehicleState({ x: 0, z: 0, vx: 10, vz: 0, heading: 0, speedAbs: 10 });
+    const dmg = createVehicleDamageState();
+
+    const hits = resolveVehicleCharacterCollisions(veh, 1520, [target], dmg);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].triggeredRagdoll, true);
+    assert.equal(target.isRagdoll, true);
+    assert.ok(veh.vx < 10, 'vehicle loses momentum proportional to mass ratio');
+  });
+});
+
+describe('Interaction Core', () => {
+  it('floats wood/plastic props and sinks steel props in the water basin', () => {
+    const state = createFacilityInteractions();
+    const wood = state.props.find((p) => p.id === 'prop-wood-2')!;
+    const steel = state.props.find((p) => p.id === 'prop-steel-1')!;
+    const startWoodX = wood.x;
+
+    for (let i = 0; i < 120; i++) {
+      stepFacilityInteractions(state, 0.04, true);
+    }
+    assert.ok(wood.y > steel.y + 0.3, `expected wood (${wood.y}) to float higher than steel (${steel.y})`);
+    assert.ok(wood.x > startWoodX, 'water current drifts floating wood crate');
+
+    const nearDoor = findNearestInteraction(-34, -21, null, 0, 0, false, state);
+    assert.equal(nearDoor?.kind, 'door');
+
+    resetFacilityInteractions(state);
+    assert.equal(wood.x, wood.baseX);
+  });
+});
+
+describe('Experiment Core', () => {
+  it('records snapshot frames, seeks replay keyframes, and resets cleanly', () => {
+    const rec = createExperimentRecorder();
+    const roster = createInitialRoster();
+    const veh = makeVehicleState({ x: 3, z: 1, speedAbs: 8 });
+    const dmg = createVehicleDamageState();
+    const panels = createDefaultFacilityPanels();
+
+    recordExperimentFrame(rec, 0.12, roster, veh, dmg, panels);
+    veh.x = 7;
+    recordExperimentFrame(rec, 0.12, roster, veh, dmg, panels);
+    assert.equal(rec.frames.length, 2);
+
+    const frame0 = getReplayFrameAt(rec, 0);
+    const frame1 = getReplayFrameAt(rec, 0.1);
+    assert.equal(frame0?.vehicle.x, 3);
+    assert.equal(frame1?.vehicle.x, 7);
+
+    resetExperimentRecorder(rec);
+    assert.equal(rec.frames.length, 0);
+    assert.equal(rec.replaying, false);
+  });
+});

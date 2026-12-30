@@ -82,6 +82,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
                 [GameMode.FreeDrive, 'Free Drive'],
                 [GameMode.Shift, 'SHIFT'],
                 [GameMode.Stunt, 'STUNT'],
+                [GameMode.RealityLab, 'Reality Lab'],
               ] as const).map(([val, label]) => (
                 <button
                   key={val}
