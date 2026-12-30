@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { VehicleAudio } from './audio';
 import { CameraRig } from './cameraRig';
+import { CinematicPipeline, createCinematicPipeline } from './cinematicPipeline';
 import { createEnvironment, EnvironmentRig } from './environment';
 import { InputController } from './input';
 import {
@@ -10,6 +10,8 @@ import {
   stepLapLogic,
   stepVehiclePhysics,
 } from './physics';
+import { createRainSystem, RainSystem } from './rainSystem';
+import { createNightCityEnvironmentMap } from './reflectionSystem';
 import {
   GRAPHICS_PROFILES,
   loadBestLap,
@@ -23,6 +25,7 @@ import {
   GameMode,
   GameSettings,
   GameState,
+  GraphicsPreset,
   HudSnapshot,
   LapState,
   TouchControlName,
@@ -59,10 +62,12 @@ export class GameEngine {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
-  private sunLight: THREE.DirectionalLight | null = null;
+  private moonLight: THREE.DirectionalLight | null = null;
   private envTex: THREE.Texture | null = null;
   private textures: ProceduralTextureSet | null = null;
   private environment: EnvironmentRig | null = null;
+  private rain: RainSystem | null = null;
+  private pipeline: CinematicPipeline | null = null;
   private vehicleRig: VehicleRig | null = null;
   private cameraRig: CameraRig | null = null;
   private audio = new VehicleAudio();
@@ -78,6 +83,7 @@ export class GameEngine {
   private frameId = 0;
   private isTimeoutFrame = false;
   private lastTime = 0;
+  private elapsedTime = 0;
   private accumulator = 0;
   private lastSnapshotTime = 0;
   private disposed = false;
@@ -141,7 +147,7 @@ export class GameEngine {
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.18;
     const pr = this.isSoftwareGl
       ? 1
       : Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap);
@@ -164,53 +170,60 @@ export class GameEngine {
     this.renderer = renderer;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xdccfc0);
-    scene.fog = new THREE.FogExp2(0xddd1c3, 0.0023);
+    scene.background = new THREE.Color(0x0b1426);
+    // Layered midnight urban haze: clear near the road, atmospheric fade into the skyline
+    scene.fog = new THREE.FogExp2(0x0e182e, 0.0029);
     this.scene = scene;
 
     const camera = new THREE.PerspectiveCamera(56, w / h, 0.12, profile.drawDistance);
     this.camera = camera;
 
-    // Studio RoomEnvironment reflection map via PMREMGenerator
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    // Layer A: Procedural Nighttime Urban PMREM Reflection Map
+    this.envTex = createNightCityEnvironmentMap(renderer);
     scene.environment = this.envTex;
-    pmrem.dispose();
 
-    // Procedural PBR textures
-    const textures = createProceduralTextures(renderer.capabilities.getMaxAnisotropy());
+    // Procedural PBR textures (wet asphalt, puddles, facades, neon signs, crosswalks)
+    const textures = createProceduralTextures(
+      renderer.capabilities.getMaxAnisotropy(),
+      this.settings.graphicsPreset === GraphicsPreset.Performance,
+    );
     this.textures = textures;
 
-    // Environment & Terrain
+    // Nightfall Urban District Environment
     const env = createEnvironment(textures, profile);
     this.environment = env;
     scene.add(env.group);
 
-    // Outdoor Warm/Cool Lighting Rig
-    const hemi = new THREE.HemisphereLight(0x9ecbf2, 0x6f684e, 0.85);
+    // Pooled Camera-Relative Rain Streaks
+    const rain = createRainSystem(profile.rainCount);
+    this.rain = rain;
+    scene.add(rain.mesh);
+
+    // Cinematic Nighttime Lighting Rig (cool moonlight key + midnight hemi + subtle warm/cyan fill)
+    const hemi = new THREE.HemisphereLight(0x3a6499, 0x161c28, 0.78);
     hemi.position.set(0, 120, 0);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff1d6, 2.35);
-    sun.position.copy(env.sunDirection).multiplyScalar(140);
-    sun.castShadow = !this.isSoftwareGl && profile.shadowsEnabled;
-    sun.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
-    sun.shadow.camera.near = 20;
-    sun.shadow.camera.far = 280;
+    const moon = new THREE.DirectionalLight(0xaad0ff, 1.35);
+    moon.position.copy(env.moonDirection).multiplyScalar(140);
+    moon.castShadow = !this.isSoftwareGl && profile.shadowsEnabled;
+    moon.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+    moon.shadow.camera.near = 20;
+    moon.shadow.camera.far = 280;
     const d = 54;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.03;
-    scene.add(sun);
-    scene.add(sun.target);
-    this.sunLight = sun;
+    moon.shadow.camera.left = -d;
+    moon.shadow.camera.right = d;
+    moon.shadow.camera.top = d;
+    moon.shadow.camera.bottom = -d;
+    moon.shadow.bias = -0.0005;
+    moon.shadow.normalBias = 0.03;
+    scene.add(moon);
+    scene.add(moon.target);
+    this.moonLight = moon;
 
-    // Subtle cool rim/fill backlight for car silhouette separation
-    const rimLight = new THREE.DirectionalLight(0x88b4e6, 0.55);
-    rimLight.position.set(-80, 45, -75);
+    // Subtle warm city horizon bounce fill for vehicle silhouette separation
+    const rimLight = new THREE.DirectionalLight(0xffb57a, 0.42);
+    rimLight.position.set(90, 28, 85);
     scene.add(rimLight);
 
     // Vehicle Hero Rig
@@ -227,6 +240,15 @@ export class GameEngine {
     } else {
       camRig.update(0.016, this.gameState, this.cameraMode, this.vehicle, rig, this.settings);
     }
+
+    // Controlled Cinematic Post-Processing Pipeline (skipped cleanly on Software WebGL / Performance)
+    this.pipeline = createCinematicPipeline(
+      renderer,
+      scene,
+      camera,
+      this.isSoftwareGl,
+      profile,
+    );
 
     // Pre-warm shaders on GPU devices
     if (!this.isSoftwareGl) {
@@ -275,6 +297,7 @@ export class GameEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.pipeline?.setSize(w, h);
   };
 
   private syncBodyState(): void {
@@ -358,7 +381,7 @@ export class GameEngine {
     saveSettings(this.settings);
     this.audio.setMuted(this.settings.muted);
 
-    if (this.renderer && this.camera && this.sunLight && this.environment && partial.graphicsPreset && partial.graphicsPreset !== prevPreset) {
+    if (this.renderer && this.camera && this.moonLight && this.environment && partial.graphicsPreset && partial.graphicsPreset !== prevPreset) {
       const profile = GRAPHICS_PROFILES[this.settings.graphicsPreset];
       const pr = this.isSoftwareGl
         ? 1
@@ -366,10 +389,15 @@ export class GameEngine {
       this.renderer.setPixelRatio(pr);
       const enableShadows = !this.isSoftwareGl && profile.shadowsEnabled;
       this.renderer.shadowMap.enabled = enableShadows;
-      this.sunLight.castShadow = enableShadows;
+      this.moonLight.castShadow = enableShadows;
       this.camera.far = profile.drawDistance;
       this.camera.updateProjectionMatrix();
       this.environment.applyGraphicsProfile(profile);
+      this.rain?.setDensity(profile.rainCount);
+      this.pipeline?.applyProfile(profile);
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      this.pipeline?.setSize(w, h);
     }
     this.emitSnapshot(true);
   }
@@ -422,6 +450,7 @@ export class GameEngine {
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    this.elapsedTime += dt;
 
     if (this.gameState === GameState.Playing) {
       this.accumulator += dt;
@@ -458,23 +487,23 @@ export class GameEngine {
       this.audio.update(this.vehicle, false);
     }
 
-    // Keep directional shadow frustum tightly centered around the car for crisp mobile shadows
-    if (this.sunLight && this.sunLight.castShadow) {
-      this.sunLight.position
-        .copy(this.environment.sunDirection)
+    // Keep directional moonlight shadow frustum centered around the car for crisp mobile shadows
+    if (this.moonLight && this.moonLight.castShadow) {
+      this.moonLight.position
+        .copy(this.environment.moonDirection)
         .multiplyScalar(110)
         .add(this.vehicleRig.root.position);
-      this.sunLight.target.position.copy(this.vehicleRig.root.position);
-      this.sunLight.target.updateMatrixWorld();
+      this.moonLight.target.position.copy(this.vehicleRig.root.position);
+      this.moonLight.target.updateMatrixWorld();
     }
 
+    const activeProfile = GRAPHICS_PROFILES[this.settings.graphicsPreset];
     this.vehicleRig.update(this.vehicle);
     this.environment.updateGantryLights(
       this.lap.countdown,
       this.lap.raceStarted,
       this.mode === GameMode.TimeTrial,
     );
-    this.environment.updateParticles(this.camera, this.vehicle, dt);
     this.cameraRig.update(
       dt,
       this.gameState,
@@ -483,8 +512,14 @@ export class GameEngine {
       this.vehicleRig,
       this.settings,
     );
+    this.environment.update(this.camera, this.vehicle, dt, this.elapsedTime, activeProfile);
+    this.rain?.update(this.camera.position, dt, this.vehicle.speedAbs);
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.pipeline) {
+      this.pipeline.render(this.scene, this.camera, this.elapsedTime);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     // Throttle HUD React updates to ~12 Hz so UI never steals frame budget
     if (now - this.lastSnapshotTime >= 80) {
@@ -554,6 +589,8 @@ export class GameEngine {
     window.removeEventListener('orientationchange', this.handleOrientationResize);
     document.removeEventListener('fullscreenchange', this.handleOrientationResize);
     this.audio.dispose();
+    this.pipeline?.dispose();
+    this.rain?.dispose();
     this.vehicleRig?.dispose();
     this.environment?.dispose();
     this.textures?.dispose();

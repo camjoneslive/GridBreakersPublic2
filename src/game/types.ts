@@ -54,6 +54,13 @@ export interface GraphicsProfile {
   drawDistance: number;
   treeDensity: number; // 0.45 to 1.0
   rockDensity: number;
+  rainCount: number;
+  buildingDensity: number;
+  bloomEnabled: boolean;
+  bloomStrength: number;
+  colorGradeEnabled: boolean;
+  wetRippleQuality: number; // 0 = off/minimal, 1 = standard, 2 = rich
+  dynamicStreetLights: number; // pooled moving PointLights near car
 }
 
 export type SteeringStyle = 'buttons';

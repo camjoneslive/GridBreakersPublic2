@@ -40,58 +40,64 @@ export function createVehicleRig(
     return m;
   };
 
-  // Materials — high visual contrast between glossy metallic paint, satin carbon, rubber, and alloy
+  // Materials — rain-slicked clearcoat metallic paint, crisp tinted glass, damp rubber, bright LED lights
   const paintMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xd83b1c, // Deep Corsa Solar Vermilion
-      metalness: 0.38,
-      roughness: 0.28,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.12,
+      color: 0xcf2f16, // Deep Wet Corsa Solar Vermilion
+      metalness: 0.46,
+      roughness: 0.22,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.45,
     }),
   );
 
   const secondaryAccentMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x1b2029, // Satin dark graphite aero / roof trim
-      metalness: 0.35,
-      roughness: 0.56,
+    new THREE.MeshPhysicalMaterial({
+      color: 0x141a24, // Wet satin graphite aero / roof trim
+      metalness: 0.42,
+      roughness: 0.36,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.14,
     }),
   );
 
   const carbonMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x15181e,
-      metalness: 0.28,
-      roughness: 0.48,
+      color: 0x12161d,
+      metalness: 0.32,
+      roughness: 0.36,
     }),
   );
 
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x0f1a24,
-      metalness: 0.1,
-      roughness: 0.06,
+      color: 0x0b1624,
+      metalness: 0.18,
+      roughness: 0.04,
       clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.65,
       transparent: true,
-      opacity: isSoftwareGl ? 0.52 : 0.48,
+      opacity: isSoftwareGl ? 0.50 : 0.46,
       depthWrite: false,
     }),
   );
 
   const tireMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1a1c20,
-      metalness: 0.04,
-      roughness: 0.88,
+      color: 0x14171c,
+      metalness: 0.06,
+      roughness: 0.58, // damp rain-slicked rubber sheen
     }),
   );
 
   const rimMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd0d6de,
-      metalness: 0.88,
-      roughness: 0.22,
+      color: 0xd4dde8,
+      metalness: 0.92,
+      roughness: 0.16,
+      envMapIntensity: 1.35,
     }),
   );
 
@@ -99,50 +105,50 @@ export function createVehicleRig(
     new THREE.MeshStandardMaterial({
       color: 0x7a8088,
       metalness: 0.8,
-      roughness: 0.38,
+      roughness: 0.34,
     }),
   );
 
   const caliperMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xe34724,
+      color: 0xff451d,
       metalness: 0.35,
-      roughness: 0.35,
+      roughness: 0.30,
     }),
   );
 
   const chromeMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xe6ebf0,
-      metalness: 0.94,
-      roughness: 0.14,
+      metalness: 0.96,
+      roughness: 0.10,
     }),
   );
 
   const headLightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xf6fbff,
-      emissive: 0xdceeff,
-      emissiveIntensity: 1.8,
-      roughness: 0.12,
+      emissive: 0xcbe8ff,
+      emissiveIntensity: 3.4,
+      roughness: 0.1,
     }),
   );
 
   const brakeLightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x661214,
-      emissive: 0xff261b,
-      emissiveIntensity: 0.45,
-      roughness: 0.18,
+      emissive: 0xff2218,
+      emissiveIntensity: 1.35,
+      roughness: 0.14,
     }),
   );
 
   const reverseLightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xd9e2ea,
-      emissive: 0xffffff,
+      emissive: 0xeef6ff,
       emissiveIntensity: 0.0,
-      roughness: 0.2,
+      roughness: 0.18,
     }),
   );
 
@@ -400,13 +406,34 @@ export function createVehicleRig(
     chassis.add(cap);
   }
 
-  // 6. Functional Headlights, Dark Rear Taillight Housing, Brake Bar & Reverse Lamps
+  // 6. Functional Headlights, Rain Light Cones, Dark Rear Taillight Housing, Brake Bar & Reverse Lamps
   const hlGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.10, 0.34));
+  const beamGeo = trackGeo(new THREE.PlaneGeometry(3.2, 13.5));
+  beamGeo.rotateX(-Math.PI / 2);
+  beamGeo.rotateY(-Math.PI / 2);
+  const beamMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: textures.headlightBeamMap,
+      color: 0xcbe8ff,
+      transparent: true,
+      opacity: 0.24,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
   for (const side of [-1, 1]) {
     const hl = new THREE.Mesh(hlGeo, headLightMat);
     hl.position.set(2.18, 0.56, side * 0.62);
     hl.rotation.y = side * -0.24;
     chassis.add(hl);
+
+    // Subtle rain-lit forward headlight haze beam
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.set(8.6, 0.36, side * 0.72);
+    beam.rotation.z = -0.025;
+    beam.renderOrder = 3;
+    chassis.add(beam);
   }
 
   // Dark recessed rear fascia behind taillight bar for dramatic GT contrast

@@ -97,7 +97,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         <p className="text-sm sm:text-base text-slate-200/90 max-w-md mb-5 leading-relaxed hud-text-shadow">
-          Canyon Vista Circuit · Closed racing loop and open drift plaza.
+          Nightfall District · Rain-slicked urban circuit and drift plaza.
           {bestLap !== null && (
             <span className="block mt-1 font-mono-num text-amber-300 text-xs sm:text-sm">
               Best lap {formatRaceTime(bestLap)}
