@@ -161,7 +161,7 @@ export function stepFacilityInteractions(
 
 export interface FleetPromptCandidate {
   id: FleetVehicleId | 'vx01' | 'bike-player';
-  kind: 'car' | 'dirtbike';
+  kind: 'car' | 'dirtbike' | 'warhawk';
   label: string;
   x: number;
   z: number;
@@ -194,7 +194,9 @@ export function findNearestInteraction(
           ? "Exit Marcus's Bike (E)"
           : activeVehicleId === 'car-marcus'
             ? "Exit Marcus's GT (E)"
-            : 'Exit VX-01 (E)';
+            : activeVehicleId === 'warhawk'
+              ? 'Exit Warhawk (E)'
+              : 'Exit VX-01 (E)';
     return {
       kind: 'vehicle',
       id: activeVehicleId,
@@ -214,9 +216,9 @@ export function findNearestInteraction(
   if (extraVehicles && extraVehicles.length > 0) {
     for (const v of extraVehicles) {
       const dist = Math.hypot(x - v.x, z - v.z);
-      const radius = v.kind === 'car' ? 4.2 : 3.4;
+      const radius = v.kind === 'dirtbike' ? 3.4 : 4.5;
       if (dist < radius) {
-        const verb = v.kind === 'car' ? 'Drive' : 'Ride';
+        const verb = v.kind === 'dirtbike' ? 'Ride' : 'Drive';
         check({ kind: 'vehicle', id: v.id, label: `${verb} ${v.label} (E)`, dist });
       }
     }

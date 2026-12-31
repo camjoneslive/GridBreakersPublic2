@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { ReplayCameraAngle } from '../game/realityLab/experimentCore';
 import { RealityLabSnapshot } from '../game/realityLab/realityLabWorld';
+import { LabLightingPreset, LabVehicleTuning } from '../game/realityLab/warhawkCore';
+import { EngineInduction } from '../game/vehicleConfig';
 import { GameSettings } from '../game/types';
 
 interface RealityLabHudProps {
@@ -33,6 +35,14 @@ interface RealityLabHudProps {
   onResetVehicles: () => void;
   onResetNpcs: () => void;
   onResetProps: () => void;
+  onResetWarhawk: () => void;
+  onSetLightingPreset: (preset: LabLightingPreset) => void;
+  onSetTuning: (partial: Partial<LabVehicleTuning>) => void;
+  onResetTuning: () => void;
+  onToggleTelemetry: () => void;
+  onToggleWarhawkGunner: () => void;
+  onSetTurretFire: (active: boolean) => void;
+  onReloadTurret: () => void;
   onToggleElenaCommand: () => void;
   onRagdollTest: () => void;
   onPauseMenu: () => void;
@@ -176,6 +186,14 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
   onResetVehicles,
   onResetNpcs,
   onResetProps,
+  onResetWarhawk,
+  onSetLightingPreset,
+  onSetTuning,
+  onResetTuning,
+  onToggleTelemetry,
+  onToggleWarhawkGunner,
+  onSetTurretFire,
+  onReloadTurret,
   onToggleElenaCommand,
   onRagdollTest,
   onPauseMenu,
@@ -389,26 +407,52 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
         </div>
       )}
 
+      {snap.activeVehicleId === 'warhawk' && snap.warhawk.inGunnerSeat && !labDrawerOpen && (
+        <div
+          className="pointer-events-none fixed inset-0 z-[5] flex items-center justify-center"
+          aria-hidden="true"
+        >
+          <div className="relative h-10 w-10 rounded-full border border-amber-300/85 shadow-[0_0_10px_rgba(251,191,36,0.45)]">
+            <span className="absolute left-1/2 top-0 h-2 w-[1px] -translate-x-1/2 bg-amber-300" />
+            <span className="absolute left-1/2 bottom-0 h-2 w-[1px] -translate-x-1/2 bg-amber-300" />
+            <span className="absolute top-1/2 left-0 w-2 h-[1px] -translate-y-1/2 bg-amber-300" />
+            <span className="absolute top-1/2 right-0 w-2 h-[1px] -translate-y-1/2 bg-amber-300" />
+            <span className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-400" />
+          </div>
+        </div>
+      )}
+
       {/* Top Perimeter Bar */}
       <div className="relative z-10 flex items-start justify-between gap-2 p-2 sm:p-3">
         <div className="flex flex-col gap-1.5">
           <div className="rounded-lg border border-emerald-400/35 bg-[#0b1218]/86 px-3 py-1.5 min-w-[168px]">
-            <div className="flex items-center gap-1.5 text-[9px] font-semibold tracking-widest text-emerald-300 uppercase">
-              <FlaskConical className="w-3 h-3" />
-              <span>Reality Lab</span>
+            <div className="flex items-center justify-between gap-2 text-[9px] font-semibold tracking-widest text-emerald-300 uppercase">
+              <span className="flex items-center gap-1">
+                <FlaskConical className="w-3 h-3" />
+                <span>Reality Lab</span>
+              </span>
+              <span className="text-slate-400 font-mono-num">{snap.lightingPreset}</span>
             </div>
             <div className="font-display font-bold text-lg leading-tight text-white">
               {snap.controllingVehicleKind === 'dirtbike'
                 ? `${snap.activeVehicleLabel ?? 'Dirt Bike'} · ${snap.bikeSpeedKmh} km/h`
-                : snap.controllingVehicleKind === 'vx01'
-                  ? `Driving ${snap.activeVehicleLabel ?? 'VX-01'}`
-                  : `Cam · ${snap.posture.toUpperCase()}`}
+                : snap.controllingVehicleKind === 'warhawk'
+                  ? `Warhawk · ${snap.warhawk.speedKmh} km/h`
+                  : snap.controllingVehicleKind === 'vx01'
+                    ? `Driving ${snap.activeVehicleLabel ?? 'VX-01'}`
+                    : `Cam · ${snap.posture.toUpperCase()}`}
             </div>
             <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-300">
               <span>{snap.inWater ? 'Water Basin' : snap.surfaceLabel}</span>
               {snap.controllingVehicleKind === 'dirtbike' ? (
                 <span className={snap.bikeFallen ? 'text-red-300 font-semibold' : 'text-amber-300'}>
                   {snap.bikeFallen ? 'FALLEN' : `LEAN ${snap.bikeLeanDeg > 0 ? '+' : ''}${snap.bikeLeanDeg}°`}
+                </span>
+              ) : snap.controllingVehicleKind === 'warhawk' ? (
+                <span className={snap.warhawk.damagePct > 0 ? 'text-amber-300' : 'text-red-300'}>
+                  {snap.warhawk.inGunnerSeat
+                    ? `AMMO ${snap.warhawk.turretReloading ? 'RLD' : snap.warhawk.turretAmmo}`
+                    : `G${snap.warhawk.gear} · DMG ${snap.warhawk.damagePct}%`}
                 </span>
               ) : (
                 <span className={snap.vehicleDamagePct > 0 ? 'text-amber-300' : 'text-slate-400'}>
@@ -417,6 +461,24 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
               )}
             </div>
           </div>
+
+          {snap.showTelemetry && (
+            <div
+              className="rounded-lg border border-amber-400/35 bg-[#0a0e13]/90 px-2.5 py-1.5 text-[10px] font-mono-num text-amber-100 grid grid-cols-2 gap-x-3 gap-y-0.5 max-w-[232px]"
+              data-testid="lab-telemetry"
+            >
+              <div>SPD: {snap.warhawk.speedKmh} km/h</div>
+              <div>RPM: {snap.warhawk.rpm}</div>
+              <div>GEAR: G{snap.warhawk.gear}</div>
+              <div>BST: {snap.warhawk.boostBar.toFixed(2)} bar</div>
+              <div>SLIP: {snap.warhawk.slipPct}%</div>
+              <div>SUSP: {snap.warhawk.suspAvgPct}%</div>
+              <div>ROLL: {snap.warhawk.rollDeg}°</div>
+              <div>PITCH: {snap.warhawk.pitchDeg}°</div>
+              <div>PK-G: {snap.warhawk.peakImpactG}g</div>
+              <div>DMG: {snap.warhawk.damagePct}%</div>
+            </div>
+          )}
 
           {snap.showDiagnostics && (
             <div
@@ -437,6 +499,22 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
 
         {/* Top-Right Compact Controls */}
         <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+          {snap.activeVehicleId === 'warhawk' && (
+            <button
+              type="button"
+              data-testid="lab-gunner-toggle"
+              onClick={onToggleWarhawkGunner}
+              className={`h-9 px-2.5 rounded-lg border flex items-center gap-1 text-xs font-semibold cursor-pointer ${
+                snap.warhawk.inGunnerSeat
+                  ? 'border-amber-300/75 bg-amber-600/35 text-amber-100'
+                  : 'border-red-400/40 bg-[#1a0d0e]/88 hover:bg-[#2a1517] text-red-200'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              <span>{snap.warhawk.inGunnerSeat ? 'Drive' : 'Turret'}</span>
+            </button>
+          )}
+
           <button
             type="button"
             data-testid="lab-camera-toggle"
@@ -444,7 +522,7 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
             className="h-9 px-2.5 rounded-lg border border-white/15 bg-[#0b1218]/86 hover:bg-[#192634] text-white flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
           >
             <Camera className="w-3.5 h-3.5" />
-            <span>{snap.cameraFirstPerson ? '1st Person' : '3rd Person'}</span>
+            <span>{snap.controllingVehicle ? snap.cameraModeLabel : snap.cameraFirstPerson ? '1st Person' : '3rd Person'}</span>
           </button>
 
           <button
@@ -564,21 +642,146 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
               <div className="text-[9px] font-semibold uppercase tracking-widest text-slate-400">
                 Reset Stations
               </div>
-              <div className="grid grid-cols-4 gap-1">
-                <button type="button" onClick={onResetWalls} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[10px] font-semibold cursor-pointer">
+              <div className="grid grid-cols-5 gap-1">
+                <button type="button" onClick={onResetWarhawk} className="px-1 py-1 rounded bg-red-600/25 hover:bg-red-600/45 text-red-200 text-[9px] font-semibold cursor-pointer">
+                  Buggy
+                </button>
+                <button type="button" onClick={onResetWalls} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[9px] font-semibold cursor-pointer">
                   Walls
                 </button>
-                <button type="button" onClick={onResetVehicles} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[10px] font-semibold cursor-pointer">
+                <button type="button" onClick={onResetVehicles} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[9px] font-semibold cursor-pointer">
                   Fleet
                 </button>
-                <button type="button" onClick={onResetNpcs} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[10px] font-semibold cursor-pointer">
+                <button type="button" onClick={onResetNpcs} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[9px] font-semibold cursor-pointer">
                   NPCs
                 </button>
-                <button type="button" onClick={onResetProps} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[10px] font-semibold cursor-pointer">
+                <button type="button" onClick={onResetProps} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[9px] font-semibold cursor-pointer">
                   Props
                 </button>
               </div>
             </div>
+
+            {/* Lighting Presets */}
+            <div className="pt-1.5 space-y-1">
+              <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-widest text-slate-400">
+                <span>Lighting</span>
+                <button
+                  type="button"
+                  data-testid="lab-telemetry-toggle"
+                  onClick={onToggleTelemetry}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer ${
+                    snap.showTelemetry ? 'bg-amber-500/35 text-amber-200' : 'bg-white/8 text-slate-300'
+                  }`}
+                >
+                  {snap.showTelemetry ? 'TELEM ON' : 'TELEM OFF'}
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(['daylight', 'overcast', 'sunset', 'night'] as LabLightingPreset[]).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    data-testid={`lab-light-${p}`}
+                    onClick={() => onSetLightingPreset(p)}
+                    className={`px-1 py-1 rounded text-[9px] font-semibold capitalize cursor-pointer ${
+                      snap.lightingPreset === p
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-white/8 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {p === 'daylight' ? 'Day' : p === 'overcast' ? 'Cloud' : p === 'sunset' ? 'Dusk' : 'Night'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Live Vehicle Tuning Sliders */}
+          <section className="pt-2 border-t border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-amber-300">
+                Live Tuning
+              </span>
+              <button
+                type="button"
+                onClick={onResetTuning}
+                className="text-[9px] font-semibold text-slate-400 hover:text-white cursor-pointer"
+              >
+                Reset
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(['na', 'turbo', 'supercharged'] as EngineInduction[]).map((ind) => (
+                <button
+                  key={ind}
+                  type="button"
+                  onClick={() => onSetTuning({ induction: ind })}
+                  className={`py-1 rounded text-[9px] font-bold uppercase cursor-pointer ${
+                    snap.tuning.induction === ind
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-white/8 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {ind === 'na' ? 'NA' : ind === 'turbo' ? 'Turbo' : 'SC'}
+                </button>
+              ))}
+            </div>
+            <label className="block space-y-0.5 text-[9px] text-slate-300">
+              <div className="flex justify-between font-mono-num">
+                <span>Stiffness</span><span>{Math.round(snap.tuning.suspensionStiffness * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.55}
+                max={1.75}
+                step={0.05}
+                value={snap.tuning.suspensionStiffness}
+                onChange={(e) => onSetTuning({ suspensionStiffness: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500"
+              />
+            </label>
+            <label className="block space-y-0.5 text-[9px] text-slate-300">
+              <div className="flex justify-between font-mono-num">
+                <span>Damping</span><span>{Math.round(snap.tuning.suspensionDamping * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.55}
+                max={1.75}
+                step={0.05}
+                value={snap.tuning.suspensionDamping}
+                onChange={(e) => onSetTuning({ suspensionDamping: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500"
+              />
+            </label>
+            <label className="block space-y-0.5 text-[9px] text-slate-300">
+              <div className="flex justify-between font-mono-num">
+                <span>Ride Height</span><span>{snap.tuning.rideHeight >= 0 ? '+' : ''}{Math.round(snap.tuning.rideHeight * 100)} cm</span>
+              </div>
+              <input
+                type="range"
+                min={-0.10}
+                max={0.24}
+                step={0.02}
+                value={snap.tuning.rideHeight}
+                onChange={(e) => onSetTuning({ rideHeight: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500"
+              />
+            </label>
+            <label className="block space-y-0.5 text-[9px] text-slate-300">
+              <div className="flex justify-between font-mono-num">
+                <span>Tire Grip</span><span>{Math.round(snap.tuning.tireGrip * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.65}
+                max={1.45}
+                step={0.05}
+                value={snap.tuning.tireGrip}
+                onChange={(e) => onSetTuning({ tireGrip: parseFloat(e.target.value) })}
+                className="w-full accent-amber-500"
+              />
+            </label>
           </section>
 
           {/* Elena Companion Control */}
@@ -605,21 +808,30 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
             </div>
           </section>
 
-          {/* 4-Vehicle Fleet Status */}
+          {/* 5-Vehicle Fleet Status (incl. Warhawk 3-Person Crew) */}
           <section className="pt-2 border-t border-white/10 space-y-1">
             <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-300">
-              Vehicle Fleet (4)
+              Vehicle Fleet (5)
             </div>
             <div className="grid grid-cols-2 gap-1">
               {snap.fleetSummary.map((v) => (
-                <div key={v.id} className="rounded bg-white/[0.04] px-1.5 py-1">
-                  <div className="text-[10px] font-semibold text-white truncate">{v.label}</div>
-                  <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono-num">
-                    <span>{v.occupiedBy ?? 'Parked'}</span>
-                    {v.kind === 'car' && (
-                      <span className={v.damagePct > 0 ? 'text-amber-300' : ''}>{v.damagePct}%</span>
+                <div
+                  key={v.id}
+                  className={`rounded px-1.5 py-1 ${v.id === 'warhawk' ? 'col-span-2 bg-red-950/45 border border-red-500/30' : 'bg-white/[0.04]'}`}
+                >
+                  <div className="flex items-center justify-between text-[10px] font-semibold text-white">
+                    <span className="truncate">{v.label}</span>
+                    {(v.kind === 'car' || v.kind === 'warhawk') && (
+                      <span className={`font-mono-num text-[9px] ${v.damagePct > 0 ? 'text-amber-300' : 'text-slate-400'}`}>{v.damagePct}%</span>
                     )}
                   </div>
+                  {v.id === 'warhawk' ? (
+                    <div className="text-[9px] text-slate-300 font-mono-num truncate">
+                      D:{snap.warhawk.crew.driver ?? '—'} · P:{snap.warhawk.crew.passenger ?? '—'} · G:{snap.warhawk.crew.gunner ?? '—'}
+                    </div>
+                  ) : (
+                    <div className="text-[9px] text-slate-400 font-mono-num">{v.occupiedBy ?? 'Parked'}</div>
+                  )}
                 </div>
               ))}
             </div>
@@ -872,6 +1084,27 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
               {snap.bikeSpeedKmh} KM/H · {snap.bikeLeanDeg > 0 ? '+' : ''}{snap.bikeLeanDeg}°
             </div>
           )}
+          {snap.activeVehicleId === 'warhawk' && snap.warhawk.inGunnerSeat && (
+            <>
+              <HoldAction
+                label="Fire turret"
+                size={Math.max(48, Math.round(touchSettings.touchButtonSize * 0.92))}
+                opacity={0.92}
+                bgRgb="154, 52, 18"
+                className="border-orange-300/90"
+                onChange={onSetTurretFire}
+              >
+                <span className="text-[10px] font-extrabold text-orange-100">FIRE</span>
+              </HoldAction>
+              <button
+                type="button"
+                onClick={onReloadTurret}
+                className="pointer-events-auto rounded-xl border border-sky-300/60 bg-[#0b1218]/90 px-3 py-2 font-mono-num text-[10px] font-bold text-sky-200 shadow-lg"
+              >
+                {snap.warhawk.turretReloading ? 'RLD…' : `RLD ${snap.warhawk.turretAmmo}`}
+              </button>
+            </>
+          )}
           <button
             type="button"
             data-testid="lab-interact-btn"
@@ -898,10 +1131,12 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
 
         <div className="w-full flex items-end justify-between gap-2">
           {!showTouchControls && (
-            <div className="hidden sm:block text-[11px] text-slate-200/85 hud-text-shadow">
-              {snap.controllingVehicleKind === 'dirtbike'
-                ? 'WASD Ride · J/L Lean · E Exit Bike · C Camera'
-                : 'WASD Move/Drive · Shift Sprint · Z Crouch · X Prone · Q Rifle · F/Click Fire · RMB Aim · R Reload · E Interact · C Camera'}
+            <div className="hidden lg:block text-[11px] text-slate-200/85 hud-text-shadow">
+              {snap.controllingVehicleKind === 'warhawk'
+                ? 'WASD Drive · Space Drift · F/Click Fire Turret · R Reload · E Exit · C Camera'
+                : snap.controllingVehicleKind === 'dirtbike'
+                  ? 'WASD Ride · J/L Lean · E Exit Bike · C Camera'
+                  : 'WASD Move/Drive · Shift Sprint · Z Crouch · X Prone · Q Rifle · F/Click Fire · RMB Aim · R Reload · E Interact · C Camera'}
             </div>
           )}
 

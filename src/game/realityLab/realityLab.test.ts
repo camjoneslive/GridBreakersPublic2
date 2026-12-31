@@ -58,6 +58,19 @@ import {
   getCarSeatWorld,
   resetLabVehicleFleet,
 } from './vehicleFleet';
+import {
+  createWarhawkState,
+  cycleVehicleCameraMode,
+  DEFAULT_LAB_TUNING,
+  getAllowedCameraModes,
+  getCameraModeLabel,
+  getWarhawkDoorStandWorld,
+  getWarhawkSeatWorld,
+  resetWarhawkState,
+  stepWarhawkPhysics,
+  stepWarhawkTurret,
+  WARHAWK_TURRET_CAPACITY,
+} from './warhawkCore';
 import { SurfaceType, VehicleState } from '../types';
 
 function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
@@ -397,11 +410,12 @@ describe('Dirt Bike Core', () => {
   });
 });
 
-describe('4-Vehicle Fleet & Seat Anchors', () => {
-  it('spawns 4 independent vehicles with unique IDs, owners, and positions and resets cleanly', () => {
+describe('5-Vehicle Fleet & Seat Anchors', () => {
+  it('spawns 5 independent vehicles with unique IDs, owners, and positions and resets cleanly', () => {
     const camCar = makeVehicleState({ x: 99, z: -40 });
     const fleet = createLabVehicleFleet();
-    assert.equal(Object.keys(FLEET_SPAWNS).length, 4);
+    assert.equal(Object.keys(FLEET_SPAWNS).length, 5);
+    assert.ok(FLEET_SPAWNS.warhawk, 'warhawk spawn is registered in FLEET_SPAWNS');
     assert.notEqual(fleet.camBike.id, fleet.marcusBike.id);
     assert.equal(fleet.camBike.owner, 'cam');
     assert.equal(fleet.marcusBike.owner, 'marcus');
@@ -465,4 +479,92 @@ describe('Hybrid Ragdoll & Expanded Proving Ground', () => {
     assert.ok(panels.filter((p) => p.id.startsWith('range-')).length >= 5, 'expanded shooting range targets exist');
   });
 });
+
+describe('Warhawk Dune Buggy, Crew, Turret & Shared Camera Modes', () => {
+  it('computes 3 distinct crew seat anchors and a right-side passenger door stand position', () => {
+    const wh = createWarhawkState(10, 5, 0);
+    const drv = getWarhawkSeatWorld(wh, 'driver');
+    const pax = getWarhawkSeatWorld(wh, 'passenger');
+    const gun = getWarhawkSeatWorld(wh, 'gunner');
+    const door = getWarhawkDoorStandWorld(wh);
+
+    assert.ok(Math.hypot(drv.x - pax.x, drv.z - pax.z) > 0.7, 'driver and passenger seats are distinct');
+    assert.ok(gun.y > drv.y + 0.4, 'gunner sits elevated above cabin seats');
+    assert.ok(door.z > pax.z + 0.6, 'door stand spot is outside passenger door');
+  });
+
+  it('responds to terrain whoops with 4-wheel suspension travel and tuning changes', () => {
+    const whLow = createWarhawkState(-72, -21, 0);
+    const whHigh = createWarhawkState(-72, -21, 0);
+    for (let i = 0; i < 40; i++) {
+      stepWarhawkPhysics(whLow, { throttle: 0.7, brake: 0, steer: 0 }, { ...DEFAULT_LAB_TUNING, rideHeight: -0.08 }, 0.04);
+      stepWarhawkPhysics(whHigh, { throttle: 0.7, brake: 0, steer: 0 }, { ...DEFAULT_LAB_TUNING, rideHeight: 0.22 }, 0.04);
+    }
+    assert.ok(whHigh.y + whHigh.heave > whLow.y + whLow.heave + 0.12, 'positive rideHeight tuning visibly raises chassis');
+    assert.ok(whLow.speed > 5, 'Warhawk accelerates cleanly over Terrain Dynamics whoops');
+    assert.ok(whLow.wheelCompression.some((c) => c > 0.01), '4-wheel suspension compresses over uneven ground');
+
+    const whSoft = createWarhawkState(0, 0, 0);
+    const whStiff = createWarhawkState(0, 0, 0);
+    for (let i = 0; i < 30; i++) {
+      stepWarhawkPhysics(whSoft, { throttle: 0, brake: 0, steer: 0 }, { ...DEFAULT_LAB_TUNING, suspensionStiffness: 0.6 }, 0.04);
+      stepWarhawkPhysics(whStiff, { throttle: 0, brake: 0, steer: 0 }, { ...DEFAULT_LAB_TUNING, suspensionStiffness: 1.7 }, 0.04);
+    }
+    assert.ok(whSoft.wheelCompression[0] > whStiff.wheelCompression[0], 'softer springs sag more than stiff springs');
+
+    resetWarhawkState(whLow, -7.2, -1.6, -Math.PI * 0.5);
+    assert.equal(whLow.speed, 0);
+    assert.equal(whLow.turretAmmo, WARHAWK_TURRET_CAPACITY);
+
+    for (let i = 0; i < 20; i++) {
+      stepWarhawkPhysics(whLow, { throttle: 0, brake: 0, steer: 0, handbrake: true }, DEFAULT_LAB_TUNING, 0.04);
+    }
+    assert.equal(whLow.speedAbs, 0, 'parked Warhawk does not creep under handbrake');
+    assert.equal(whLow.slipRatio, 0, 'parked Warhawk reports zero tire slip');
+  });
+
+  it('operates rotary minigun turret yaw/pitch clamps, firing, recoil, and reload cycle', () => {
+    const wh = createWarhawkState(0, 0, 0);
+    stepWarhawkTurret(wh, 0.5, 5.0, false, false, 0.04);
+    assert.equal(wh.turretPitch, 0.58, 'turret pitch clamps to upper limit');
+    stepWarhawkTurret(wh, 0, -5.0, false, false, 0.04);
+    assert.equal(wh.turretPitch, -0.22, 'turret pitch clamps to lower limit');
+
+    const fired = stepWarhawkTurret(wh, 0, 0, true, false, 0.05);
+    assert.equal(fired, true);
+    assert.equal(wh.turretAmmo, WARHAWK_TURRET_CAPACITY - 1);
+    assert.ok(wh.turretRecoil > 0.4);
+    assert.ok(wh.turretBarrelSpin > 0);
+
+    stepWarhawkTurret(wh, 0, 0, false, true, 0.05);
+    assert.ok(wh.turretReloadTimer > 0);
+    for (let i = 0; i < 45; i++) {
+      stepWarhawkTurret(wh, 0, 0, false, false, 0.05);
+    }
+    assert.equal(wh.turretReloadTimer, 0);
+    assert.equal(wh.turretAmmo, WARHAWK_TURRET_CAPACITY);
+  });
+
+  it('cycles shared vehicle camera modes per vehicle kind', () => {
+    assert.deepEqual(getAllowedCameraModes('car'), ['chase', 'hood', 'cockpit']);
+    assert.deepEqual(getAllowedCameraModes('dirtbike'), ['chase', 'cockpit']);
+    assert.deepEqual(getAllowedCameraModes('warhawk'), ['chase', 'hood', 'cockpit', 'gunner']);
+
+    assert.equal(cycleVehicleCameraMode('chase', 'car'), 'hood');
+    assert.equal(cycleVehicleCameraMode('cockpit', 'car'), 'chase');
+    assert.equal(cycleVehicleCameraMode('chase', 'dirtbike'), 'cockpit');
+    assert.equal(cycleVehicleCameraMode('cockpit', 'dirtbike'), 'chase');
+    assert.equal(cycleVehicleCameraMode('cockpit', 'warhawk'), 'gunner');
+    assert.equal(cycleVehicleCameraMode('gunner', 'warhawk'), 'chase');
+    assert.equal(getCameraModeLabel('gunner'), 'GUNNER');
+  });
+
+  it('samples Terrain Dynamics Circuit surfaces (whoops, rock garden, sand curve, rough asphalt)', () => {
+    assert.equal(sampleFacilityTerrain(-70, -21).surface, 'gravel');
+    assert.equal(sampleFacilityTerrain(68, 52).surface, 'rock');
+    assert.equal(sampleFacilityTerrain(-70, 38).surface, 'sand');
+    assert.equal(sampleFacilityTerrain(-32, -35).surface, 'asphalt');
+  });
+});
+
 

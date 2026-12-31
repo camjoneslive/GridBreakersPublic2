@@ -7,8 +7,8 @@ import {
 } from './vehicleDamageCore';
 import { VehicleState } from '../types';
 
-export type FleetVehicleId = 'car-cam' | 'bike-cam' | 'car-marcus' | 'bike-marcus';
-export type FleetVehicleKind = 'car' | 'dirtbike';
+export type FleetVehicleId = 'car-cam' | 'bike-cam' | 'car-marcus' | 'bike-marcus' | 'warhawk';
+export type FleetVehicleKind = 'car' | 'dirtbike' | 'warhawk';
 
 export interface SimpleCarState {
   id: 'car-marcus';
@@ -82,6 +82,16 @@ export const FLEET_SPAWNS: Record<FleetVehicleId, FleetVehicleDescriptor> = {
     spawnZ: -0.8,
     spawnHeading: -Math.PI * 0.5,
     primaryColor: 0x0d9488,
+  },
+  warhawk: {
+    id: 'warhawk',
+    kind: 'warhawk',
+    owner: 'cam',
+    label: 'Warhawk Buggy',
+    spawnX: -7.2,
+    spawnZ: -1.6,
+    spawnHeading: -Math.PI * 0.5,
+    primaryColor: 0x991b1b,
   },
 };
 

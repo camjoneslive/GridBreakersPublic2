@@ -399,6 +399,14 @@ export default function App() {
                   onResetVehicles={() => engineRef.current?.labResetVehicles()}
                   onResetNpcs={() => engineRef.current?.labResetNpcs()}
                   onResetProps={() => engineRef.current?.labResetProps()}
+                  onResetWarhawk={() => engineRef.current?.labResetWarhawk()}
+                  onSetLightingPreset={(p) => engineRef.current?.labSetLightingPreset(p)}
+                  onSetTuning={(t) => engineRef.current?.labSetTuning(t)}
+                  onResetTuning={() => engineRef.current?.labResetTuning()}
+                  onToggleTelemetry={() => engineRef.current?.labToggleTelemetry()}
+                  onToggleWarhawkGunner={() => engineRef.current?.labToggleWarhawkGunner()}
+                  onSetTurretFire={(a) => engineRef.current?.labSetTurretFire(a)}
+                  onReloadTurret={() => engineRef.current?.labReloadTurret()}
                   onToggleElenaCommand={() => engineRef.current?.labToggleElenaCommand()}
                   onRagdollTest={() => engineRef.current?.labTriggerRagdollTest()}
                   onPauseMenu={() => {
@@ -469,7 +477,8 @@ export default function App() {
 
               {showTouchControls &&
                 (snap.mode !== GameMode.RealityLab ||
-                  snap.realityLab?.controllingVehicleKind === 'vx01') && (
+                  snap.realityLab?.controllingVehicleKind === 'vx01' ||
+                  (snap.realityLab?.controllingVehicleKind === 'warhawk' && !snap.realityLab?.warhawk.inGunnerSeat)) && (
                   <TouchControls
                     steeringStyle={settings.steeringStyle}
                     buttonSize={settings.touchButtonSize}

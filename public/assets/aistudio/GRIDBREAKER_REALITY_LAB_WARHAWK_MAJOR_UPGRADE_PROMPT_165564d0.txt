@@ -1,0 +1,414 @@
+GRIDBREAKER: REALITY LAB
+MAJOR VEHICLE, TERRAIN, AUDIO & VISUAL UPGRADE
+IMPLEMENTATION PROMPT FOR GOOGLE AI STUDIO
+
+IMPORTANT
+I am attaching a concept-art image of the new off-road vehicle. Use that image as the primary visual design reference for the new vehicle, named GRIDBREAKER WARHAWK. The image is a design target, not an instruction to use a flat image, sprite, or non-functional prop. Build a real, fully integrated, drivable 3D vehicle using the project's existing rendering and physics architecture.
+
+PROJECT RULES — READ FIRST
+1. Inspect the entire existing project and understand its current architecture before changing code.
+2. Extend the current GRIDBREAKER: REALITY LAB implementation. Do not rebuild the project from scratch, replace working systems, or remove existing features.
+3. Preserve all current vehicles, NPCs, weapons, test areas, reset controls, UI, and working simulation features.
+4. Reuse and improve existing systems wherever possible. Avoid creating duplicate vehicle, camera, audio, terrain, or physics systems.
+5. The project must remain playable and performant on mobile Android as well as desktop. Use scalable quality settings and sensible LODs.
+6. Implement in coherent stages, but complete the requested work in this pass where the current architecture supports it. If a feature cannot be completed safely, leave a clean integration point and clearly report what remains; do not fake functionality.
+7. Do not sacrifice stability for visual effects. Avoid expensive per-frame allocations, excessive draw calls, unbounded particles, and unnecessary high-poly geometry.
+8. After implementation, run the available type checks, build, and tests. Fix regressions. Report exact files changed, tests/build results, known limitations, and how to test each feature in the running preview.
+
+==================================================
+1. NEW VEHICLE: GRIDBREAKER WARHAWK
+==================================================
+
+Add a new, distinct, fully drivable off-road dune buggy to the existing vehicle fleet. Name it:
+
+GRIDBREAKER WARHAWK
+
+Use the attached concept art as the primary design reference. Create a unique post-apocalyptic desert-war buggy with its own silhouette and identity. It should feel rugged, intimidating, mechanically believable, and memorable—not like an ordinary car with oversized wheels.
+
+VISUAL DESIGN
+- Three-person crew layout: driver, front passenger, and rear gunner.
+- Exposed reinforced tubular roll cage and rugged chassis.
+- Distinctive armored body panels with weathered metal, scratches, dust, chipped paint, bolts, welds, and believable wear.
+- Aggressive front protection, reinforced bumpers, recovery points, underbody protection, and practical armor plating.
+- Oversized all-terrain tires with deep tread and visible sidewall detail.
+- Clearly visible suspension arms, springs, dampers, hubs, steering components, and drivetrain details where practical.
+- High ground clearance and wide, stable stance.
+- Roof/upper rear mounted machine-gun turret with a visually clear gunner position.
+- Functional-looking headlights, auxiliary lights, brake lights, exhaust, mirrors, seats, dashboard, and controls.
+- Use a distinctive red/black/metallic weathered finish inspired by the reference, but make the design original.
+- Ensure the vehicle reads clearly from front, side, rear, and gameplay camera angles.
+- Make the cabin and crew positions readable; do not hide the occupants inside opaque geometry.
+
+FUNCTIONAL VEHICLE SYSTEMS
+- Integrate with the existing vehicle physics and input system.
+- Independent steering, throttle, braking, reverse, handbrake, and suspension response.
+- High-travel off-road suspension with visible compression/rebound and appropriate damping.
+- Realistic weight transfer, body roll, pitch, landing response, traction loss, and recovery from bumps.
+- Four-wheel contact should remain stable over uneven terrain. Avoid floating wheels, clipping, or wheels detaching visually from the suspension.
+- Tire grip and handling should respond to surface type, speed, load, and wheel slip.
+- Include believable engine performance and a distinctive engine sound profile.
+- Add damage response where supported: body deformation/visual damage, broken or damaged components, reduced performance, and repair/reset behavior. Keep damage bounded and stable.
+- The buggy must have a dedicated spawn/reset option and must not break existing vehicle reset controls.
+- Give it a distinct handling identity: powerful, heavy, rugged, capable off-road, and less nimble than a lightweight car.
+
+THREE-PERSON CREW AND SEATS
+- Driver: controls the vehicle.
+- Front passenger: occupies a real passenger seat with correct position and orientation.
+- Rear gunner: occupies the turret/gunner station and can use the turret interaction.
+- Build clear seat anchors and character attachment points. Characters must align with seats, hands, feet, body orientation, and vehicle movement.
+- Support entering and exiting the buggy through believable interaction sequences where feasible.
+- Do not teleport crew into seats or snap them through the bodywork. Use approach, alignment, door/opening or access animation where the vehicle design supports it, then seat attachment.
+- Crew must remain correctly attached during acceleration, braking, turning, bumps, jumps, and collisions.
+- If a full animation is not yet available, use a staged, smooth, readable transition rather than an instant state change.
+- Make the rear gunner's position and turret interaction functional, not decorative.
+- Keep NPC and player occupancy states synchronized so a seat cannot be occupied by two actors.
+- Add safe exit behavior so characters do not exit inside wheels, chassis, or nearby obstacles.
+
+TURRET
+- Create a functional, controllable turret interaction for the rear gunner.
+- The turret should have a clear aiming pivot, rotation limits, and sensible camera/aim behavior.
+- Support entering and leaving the gunner role cleanly.
+- Reuse existing weapon and projectile systems if available; do not create an unrelated duplicate weapon framework.
+- If firing is supported, connect firing, muzzle effects, audio, recoil, and hit detection to the existing weapon architecture.
+- Respect the project's existing gameplay and safety boundaries; this is a fictional game system.
+- Ensure turret aiming does not rotate or destabilize the entire vehicle.
+- Make turret controls usable on mobile with clear, non-obstructive touch controls.
+
+==================================================
+2. VEHICLE CAMERA SYSTEM
+==================================================
+
+Upgrade the vehicle camera experience across the existing cars, motorcycles, and the new WARHAWK.
+
+CAR CAMERA MODES
+Provide three distinct camera modes:
+1. HOOD CAMERA
+   - Camera mounted near the front hood with a believable view of the hood and road.
+   - Responsive to suspension movement, impacts, acceleration, braking, and terrain.
+   - Stable enough to drive accurately; avoid excessive shake.
+2. FIRST-PERSON COCKPIT
+   - Realistic driver's-eye view from the correct seat position.
+   - Show dashboard, steering wheel, mirrors, windshield frame, and interior where available.
+   - Keep the road visible and avoid clipping through the character or vehicle.
+   - Add subtle head/camera movement from vehicle dynamics without nausea-inducing shake.
+3. THIRD-PERSON CHASE
+   - Smooth follow camera with appropriate distance and height.
+   - Avoid clipping into walls, terrain, and the vehicle.
+   - Follow steering and body motion naturally without jitter or delayed oscillation.
+
+MOTORCYCLE CAMERA MODES
+- Provide appropriate rider/first-person and third-person follow perspectives.
+- Keep camera orientation responsive to lean, steering, jumps, and landings.
+- Avoid camera shake that makes the bike difficult to control.
+
+WARHAWK CAMERA MODES
+- Provide a hood/front-mounted view, a driver cockpit view, and a third-person chase view.
+- Add a dedicated gunner/turret view while occupying the gunner position.
+- Gunner view must not interfere with the driver's camera or vehicle steering.
+- Make it easy to return to the driver's view.
+
+CAMERA CONTROLS
+- Make camera switching fast, intuitive, and reliable.
+- Show the current camera mode unobtrusively.
+- Use smooth transitions, not abrupt teleport-like camera jumps.
+- Remember the selected camera mode per vehicle where practical.
+- Ensure mobile controls remain accessible in landscape/fullscreen gameplay.
+- Use a shared camera architecture rather than separate duplicated camera scripts for every vehicle.
+
+==================================================
+3. REALISTIC VEHICLE AUDIO SYSTEM
+==================================================
+
+Improve audio for every vehicle, not just the new buggy. Build on the existing sound system and make sounds respond to actual simulation state.
+
+ENGINE PROFILES
+Support distinct audio identities for:
+- Naturally aspirated engines.
+- Turbocharged engines.
+- Supercharged engines.
+- Different engine sizes and cylinder configurations where represented in the game.
+- Cars, motorcycles, dirt bikes, and the WARHAWK.
+
+SIMULATION-DRIVEN ENGINE AUDIO
+Engine audio should respond smoothly to:
+- RPM.
+- Throttle input.
+- Engine load.
+- Vehicle speed.
+- Gear and gear changes.
+- Acceleration and deceleration.
+- Boost pressure where applicable.
+- Engine state and damage where supported.
+
+TURBO / SUPERCHARGER DETAILS
+- Turbo engines should have believable turbo spool/whine under boost and a blow-off or recirculation sound when appropriate.
+- Blow-off sound must be tied to boost and throttle lift, not played on every throttle input.
+- Supercharged engines should have a distinct mechanical whine that follows engine speed/load.
+- Avoid repetitive, robotic loops and abrupt pitch changes.
+- Use layered audio and crossfades where practical.
+
+OTHER VEHICLE SOUNDS
+- Gearbox and shift sounds.
+- Exhaust tone and engine overrun.
+- Tire noise that changes with surface and slip.
+- Gravel, sand, mud, grass, rock, and asphalt contact sounds.
+- Suspension compression, impacts, chassis rattles, and landing thumps.
+- Brakes, handbrake, and brake squeal where physically appropriate.
+- Motorcycle-specific engine and drivetrain sounds.
+- Turret movement, firing, and reload sounds if those actions are implemented.
+
+SPATIAL / CAMERA AUDIO
+- Blend interior and exterior engine sound depending on camera position.
+- Use appropriate filtering and attenuation for cockpit, hood, chase, and gunner views.
+- Ensure audio sources follow the correct vehicle and do not continue playing after a vehicle is reset or removed.
+- Prevent audio stacking, runaway loops, and excessive volume.
+
+==================================================
+4. ELENA AND VEHICLE PASSENGER INTERACTIONS
+==================================================
+
+Improve Elena's existing vehicle entry/exit system and ensure the same architecture can support other NPCs and the WARHAWK crew.
+
+CAR PASSENGER ENTRY
+- Elena approaches the passenger side of the actual vehicle.
+- She aligns with the passenger door and reaches toward the handle.
+- The passenger door visibly opens using a real hinge pivot.
+- She turns and steps into the vehicle with believable body and leg movement.
+- She sits in the passenger seat with correct position and orientation.
+- Her body, hands, and feet align with the interior and seat.
+- The door closes after she is seated.
+- She remains attached to the seat and follows vehicle motion naturally.
+
+EXIT
+- Reverse the sequence: door opens, character turns and steps out, door closes.
+- Choose a safe exit location and avoid collisions with the vehicle, terrain, and nearby objects.
+- Never teleport the character directly from standing to seated or from seated to standing.
+
+MOTORCYCLE / BUGGY CREW
+- Motorcycles need a distinct mount/dismount animation and correct rider/pillion placement.
+- WARHAWK needs separate driver, passenger, and gunner seat anchors.
+- Ensure crew members do not overlap, float, clip through the roll cage, or detach during motion.
+- Use state-machine transitions and robust occupancy checks.
+- Maintain current Elena functionality and do not regress existing NPC roles or behavior.
+
+==================================================
+5. TERRAIN DYNAMICS CIRCUIT
+==================================================
+
+Build a dedicated, continuous off-road and vehicle proving-ground circuit inside Reality Lab. It should be a practical test facility, not just a decorative landscape.
+
+CIRCUIT SURFACES AND FEATURES
+Include a connected route with:
+- Smooth asphalt.
+- Rough/cracked asphalt.
+- Gravel.
+- Loose sand and deep sand.
+- Mud.
+- Rock and uneven rocky ground.
+- Grass and compact dirt.
+- Shallow water crossing or water basin.
+- Hills and inclines.
+- Descents.
+- Bumps and whoops.
+- Ruts and uneven tracks.
+- Off-camber sections.
+- Tight turns and wider high-speed turns.
+- A safe test area for suspension articulation and controlled jumps.
+
+The circuit should be large enough to test cars, motorcycles, and the WARHAWK without forcing the player through tiny or awkward geometry. Make the route easy to understand and navigate, with clear transitions between test sections.
+
+SHARED SURFACE PROFILES
+Create or improve a common surface/material profile system so the same surface identity drives:
+- Tire grip and friction.
+- Rolling resistance.
+- Braking distance and stability.
+- Wheel slip.
+- Suspension and chassis response where relevant.
+- Tire and surface audio.
+- Dust, gravel, mud, water, and debris particles.
+- Tire marks, tracks, and ground deformation visuals.
+
+Do not let rendering and physics disagree about the surface beneath a wheel. Use the actual wheel contact/query data to select the surface response.
+
+TIRE TRACKS AND TERRAIN RESPONSE
+- Asphalt: tire marks/skids when appropriate.
+- Gravel: small stones and dust kicked up under acceleration, braking, and turning.
+- Sand: dust plumes, tire tracks, and visible compression.
+- Mud: splashes, dark wet tracks, and believable tire spray.
+- Grass/dirt: flattened or disturbed ground visuals where practical.
+- Rock: hard contact sounds and suspension impacts.
+- Water: wheel splashes and wake/spray effects.
+- Repeated passes should be able to build up persistent visual ruts or tracks in soft surfaces where performance permits.
+
+Use a hybrid approach: real physical deformation only where practical and stable; otherwise use persistent decals, track meshes, or lightweight surface overlays. Do not attempt expensive full-terrain voxel deformation if it harms performance or stability.
+
+==================================================
+6. VISUAL QUALITY AND ENVIRONMENT
+==================================================
+
+Apply the strongest visual lessons from GRIDBREAKER: VELOCITY to Reality Lab. Improve the entire facility and vehicle presentation without losing mobile performance.
+
+MATERIALS
+- Consistent physically based materials where supported.
+- Better roughness, metallic response, reflections, and surface variation.
+- Distinct material treatment for painted metal, bare steel, rubber, glass, plastic, dirt, gravel, sand, mud, concrete, and asphalt.
+- Improve vehicle paint, glass, headlights, tires, exhaust, and interior materials.
+- Add realistic wear, dust, scratches, and grime without making everything uniformly dirty.
+
+LIGHTING
+- Improve daylight, shadows, ambient lighting, and environmental reflections.
+- Avoid flickering, strobing, unstable shadows, or sudden exposure changes.
+- Add atmospheric depth and believable sky/environment lighting.
+- Provide useful lighting presets such as daylight, overcast, sunset, and nighttime floodlights if supported by the existing environment system.
+- Night lighting should illuminate the course and vehicles without excessive bloom or washed-out detail.
+
+FACILITY IDENTITY
+Improve the test facility with a coherent industrial proving-ground identity:
+- Workshop and garage structures.
+- Vehicle service and repair areas.
+- Floodlights and practical fixtures.
+- Observation platforms and test control areas.
+- Signs, barriers, safety markings, and section labels.
+- Storage, equipment, and believable test-facility props.
+- Clear sightlines and readable route layout.
+
+VISUAL EFFECTS
+- Improve dust, tire smoke, gravel spray, mud splashes, water spray, sparks, and impact effects.
+- Effects should be driven by actual vehicle/surface interactions.
+- Use pooling, distance limits, and quality scaling for particles.
+- Make sure effects do not obscure driving or cause frame-rate drops.
+
+==================================================
+7. TELEMETRY AND VEHICLE TUNING
+==================================================
+
+Add an optional, compact telemetry overlay and a practical tuning area.
+
+TELEMETRY
+Display useful live information such as:
+- Speed.
+- RPM and gear.
+- Boost pressure where applicable.
+- Current surface type.
+- Wheel slip / traction state.
+- Suspension compression or travel.
+- Body roll and pitch.
+- Impact force or landing intensity.
+- Vehicle damage/condition where supported.
+
+Keep telemetry optional and unobtrusive. Do not clutter the normal driving view. Ensure text is readable on a phone in landscape mode.
+
+TUNING
+Where supported by the current physics architecture, provide useful adjustable settings:
+- Suspension stiffness.
+- Suspension damping.
+- Ride height.
+- Tire grip/compound or tire profile.
+- Engine or boost configuration.
+- Brake response.
+
+Use safe ranges and clear labels. Tuning should make a measurable difference in the simulation, not merely change UI numbers. Provide a reset-to-default option.
+
+REPEATABLE TESTING
+Make it possible to test the same vehicle and obstacle repeatedly, compare configurations, and observe the difference. Resetting a test should restore the vehicle, damage state, and relevant test props without resetting unrelated world systems.
+
+==================================================
+8. MOBILE PERFORMANCE, INPUT, AND STABILITY
+==================================================
+
+- Preserve and improve mobile landscape controls.
+- Keep steering, throttle, brake, handbrake, camera switching, and gunner controls intuitive and reachable.
+- Prevent controls from overlapping telemetry or important visual content.
+- Maintain responsive input with no noticeable delay.
+- Smooth vehicle cameras without adding input lag.
+- Use adaptive quality for shadows, reflections, particles, and environmental detail.
+- Use object pooling for frequent particles and effects.
+- Avoid unnecessary per-frame object creation and expensive physics queries.
+- Keep physics stable at variable frame rates; use appropriate fixed-step or delta-time handling.
+- Avoid jitter caused by competing update loops or unsynchronized render/physics transforms.
+- Ensure vehicle wheels, suspension, characters, and cameras update coherently.
+- Add graceful fallback behavior if a high-quality visual effect is disabled on mobile.
+
+==================================================
+9. INTEGRATION AND TEST PLAN
+==================================================
+
+Before implementation, identify the existing systems and files responsible for:
+- Vehicle definitions, physics, input, and spawning.
+- Cameras.
+- Audio.
+- NPC state machines, animation, and seat attachment.
+- Terrain, materials, collision, and surface detection.
+- Particles and decals.
+- UI, reset controls, and test facility layout.
+
+Integrate the work into those systems. Avoid parallel duplicate implementations.
+
+TEST ALL OF THE FOLLOWING
+A. Existing fleet
+- Confirm every existing vehicle still spawns, drives, steers, brakes, and resets.
+- Confirm existing motorcycle controls and camera behavior still work.
+
+B. WARHAWK
+- Spawn and drive the WARHAWK.
+- Test steering, braking, reverse, handbrake, suspension, bumps, hills, jumps, and landings.
+- Verify all wheels maintain believable contact and the chassis does not float or clip.
+- Test all three crew positions and gunner interaction.
+- Test turret aiming and firing if connected to the existing weapon system.
+- Test camera switching, including gunner view.
+- Test vehicle reset and damage reset.
+
+C. Camera
+- Test hood, cockpit, and third-person modes in every supported car.
+- Test rider and third-person modes on motorcycles.
+- Check for clipping, jitter, excessive shake, and delayed camera response.
+
+D. Audio
+- Test idle, acceleration, high RPM, gear changes, deceleration, braking, and surface transitions.
+- Verify turbo and supercharger behavior is distinct and correctly triggered.
+- Verify interior/exterior audio blending.
+- Verify no audio continues after reset or duplicates uncontrollably.
+
+E. Elena / crew
+- Test approach, passenger-side door opening, entry, seating, riding, exit, and door closing.
+- Test motorcycle mounting/dismounting.
+- Test WARHAWK driver, passenger, and gunner occupancy.
+- Check for clipping, teleporting, floating, seat overlap, and unsafe exits.
+
+F. Terrain circuit
+- Drive every surface and obstacle with multiple vehicle types.
+- Verify surface detection matches the visible ground.
+- Verify grip, braking, particles, tracks, and audio respond to the correct surface.
+- Test repeated passes and reset behavior.
+
+G. Performance / regression
+- Test the scene on the target mobile device and desktop preview if available.
+- Check for frame-rate instability, stutter, memory growth, physics jitter, and crashes.
+- Confirm all existing test areas, NPCs, weapons, controls, and reset systems still work.
+
+==================================================
+10. DELIVERY REPORT
+==================================================
+
+When finished, provide a concise but specific implementation report containing:
+
+1. Summary of what was actually implemented.
+2. Exact files and systems changed.
+3. How the WARHAWK was modeled and integrated.
+4. Which camera modes work for each vehicle type.
+5. Which engine/audio behaviors are implemented.
+6. How Elena's door and passenger sequence works.
+7. Which terrain surfaces and effects are functional.
+8. What telemetry and tuning controls actually affect.
+9. Build, type-check, and test results, including failures.
+10. Known limitations or features that remain incomplete.
+11. Exact steps to test the new buggy, crew, cameras, audio, and circuit in the preview.
+
+Do not report a feature as complete merely because code or a UI control exists. Verify that it works in the running experience wherever possible.
+
+FINAL DESIGN GOAL
+Reality Lab should feel like a serious, visually compelling vehicle and physics proving ground. The new GRIDBREAKER WARHAWK should be the star addition: a distinctive, rugged, three-person, turret-equipped off-road machine that can genuinely drive, climb, bounce, slide, collide, and be tested across the new terrain circuit.
+
+The most important principle is shared simulation truth: when a wheel hits a rock, the suspension should compress, the chassis should react, the camera should respond, the tire and impact audio should change, and the correct debris should appear. All those effects should come from the same underlying event and physics state—not disconnected visual tricks.
+
+Preserve what already works. Improve what exists. Build the new vehicle as a first-class part of GRIDBREAKER: REALITY LAB.

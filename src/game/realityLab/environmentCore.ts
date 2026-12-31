@@ -239,6 +239,40 @@ function sampleHeightOnly(x: number, z: number): {
     surface = 'concrete';
   }
 
+  // Terrain Dynamics Circuit: Continuous Whoops & Alternating Suspension Ruts (West-North Loop)
+  if (x >= -92 && x <= -48 && z >= -26 && z <= -16) {
+    surface = 'gravel';
+    const whoop = Math.max(0, Math.sin((x + 92) * 0.72)) * 0.62;
+    const altRut = Math.sin((x + 92) * 0.55 + (z > -21 ? Math.PI : 0)) * 0.24;
+    y = Math.max(y, Math.max(0, whoop + altRut));
+  }
+
+  // Terrain Dynamics Circuit: Articulated Rock Garden Crawl (South-East connector)
+  if (x >= 52 && x <= 84 && z >= 46 && z <= 60) {
+    surface = 'rock';
+    const rockWave =
+      Math.max(0, Math.sin(x * 0.85) * Math.cos(z * 0.75)) * 0.58 +
+      Math.max(0, Math.sin(x * 1.4 + 0.9) * Math.sin(z * 1.2)) * 0.32;
+    y = Math.max(y, rockWave);
+  }
+
+  // Terrain Dynamics Circuit: Off-Camber Banked Corner (South-West bend connecting straight to mud/sand)
+  const bankDx = x - -80;
+  const bankDz = z - 30;
+  const bankDist = Math.hypot(bankDx, bankDz);
+  if (bankDist >= 10 && bankDist <= 22 && z > 18 && x < -62) {
+    surface = 'sand';
+    const radialT = (bankDist - 10) / 12;
+    y = Math.max(y, radialT * 1.85);
+  }
+
+  // Terrain Dynamics Circuit: Rough Cracked Asphalt Strip connecting main arena to straight
+  if (x >= -46 && x <= -20 && z >= -42 && z <= -28) {
+    surface = 'asphalt';
+    const crackBump = Math.sin(x * 1.15) * Math.cos(z * 0.92) * 0.09;
+    y = Math.max(y, crackBump > 0 ? crackBump : 0);
+  }
+
   return { y, surface, isSoftLanding };
 }
 

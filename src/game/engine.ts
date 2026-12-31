@@ -43,6 +43,7 @@ import {
   RealityLabSystem,
   triggerRagdoll,
 } from './realityLab/realityLabWorld';
+import { LabLightingPreset, LabVehicleTuning } from './realityLab/warhawkCore';
 import { ReplayCameraAngle } from './realityLab/experimentCore';
 import { clampToFacilityBounds, sampleFacilityTerrain } from './realityLab/environmentCore';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
@@ -182,8 +183,10 @@ export class GameEngine {
             this.mode === GameMode.RealityLab &&
             this.gameState === GameState.Playing &&
             this.realityLab &&
-            !this.realityLab.controllingVehicle &&
-            this.realityLab.roster[0]?.weaponEquipped
+            (
+              (!this.realityLab.controllingVehicle && this.realityLab.roster[0]?.weaponEquipped) ||
+              (this.realityLab.activeVehicleId === 'warhawk' && this.realityLab.inWarhawkGunnerSeat)
+            )
           ) {
             this.labReloadWeapon();
             return;
@@ -561,9 +564,7 @@ export class GameEngine {
         this.scene.fog.color.setHex(0x8cc9f0);
         this.scene.fog.density = 0.0022;
       } else if (inLab) {
-        this.scene.background.setHex(0x9cb6ce);
-        this.scene.fog.color.setHex(0xbdcfde);
-        this.scene.fog.density = 0.0042;
+        this.applyLabSkyColors(this.realityLab?.lightingPreset ?? 'daylight');
       }
     }
 
@@ -822,6 +823,76 @@ export class GameEngine {
   public labResetNpcs(): void {
     if (!this.realityLab) return;
     this.realityLab.resetNpcs();
+    this.emitSnapshot(true);
+  }
+
+  private applyLabSkyColors(preset: LabLightingPreset): void {
+    if (!this.scene || !(this.scene.background instanceof THREE.Color) || !(this.scene.fog instanceof THREE.FogExp2)) return;
+    if (preset === 'night') {
+      this.scene.background.setHex(0x0b1220);
+      this.scene.fog.color.setHex(0x0d1626);
+      this.scene.fog.density = 0.0036;
+    } else if (preset === 'sunset') {
+      this.scene.background.setHex(0xc26e4f);
+      this.scene.fog.color.setHex(0xd48b63);
+      this.scene.fog.density = 0.0028;
+    } else if (preset === 'overcast') {
+      this.scene.background.setHex(0x8896a6);
+      this.scene.fog.color.setHex(0x97a4b3);
+      this.scene.fog.density = 0.0031;
+    } else {
+      this.scene.background.setHex(0x9cb6ce);
+      this.scene.fog.color.setHex(0xbdcfde);
+      this.scene.fog.density = 0.0024;
+    }
+  }
+
+  public labSetLightingPreset(preset: LabLightingPreset): void {
+    if (!this.realityLab) return;
+    this.realityLab.setLightingPreset(preset);
+    if (this.mode === GameMode.RealityLab) {
+      this.applyLabSkyColors(preset);
+    }
+    this.emitSnapshot(true);
+  }
+
+  public labSetTuning(partial: Partial<LabVehicleTuning>): void {
+    if (!this.realityLab) return;
+    this.realityLab.setTuning(partial);
+    this.emitSnapshot(true);
+  }
+
+  public labResetTuning(): void {
+    if (!this.realityLab) return;
+    this.realityLab.resetTuning();
+    this.emitSnapshot(true);
+  }
+
+  public labToggleTelemetry(): void {
+    if (!this.realityLab) return;
+    this.realityLab.toggleTelemetry();
+    this.emitSnapshot(true);
+  }
+
+  public labResetWarhawk(): void {
+    if (!this.realityLab) return;
+    this.realityLab.resetWarhawk();
+    this.emitSnapshot(true);
+  }
+
+  public labToggleWarhawkGunner(): void {
+    if (!this.realityLab) return;
+    this.realityLab.toggleWarhawkGunner();
+    this.emitSnapshot(true);
+  }
+
+  public labSetTurretFire(active: boolean): void {
+    if (active) this.audio.unlock();
+    this.realityLab?.setTurretFiring(active);
+  }
+
+  public labReloadTurret(): void {
+    this.realityLab?.reloadWarhawkTurret();
     this.emitSnapshot(true);
   }
 
@@ -1183,6 +1254,12 @@ export class GameEngine {
             (this.input.isKeyDown('KeyL') ? 1 : 0) - (this.input.isKeyDown('KeyJ') ? 1 : 0);
           const bikeLean = leanKey !== 0 ? leanKey : this.input.getAnalogLeanRaw();
 
+          const keyFireTurret =
+            this.input.isKeyDown('KeyF') ||
+            (lab.activeVehicleId === 'warhawk' && lab.inWarhawkGunnerSeat && this.labMouseFire);
+          const keyReloadTurret =
+            lab.activeVehicleId === 'warhawk' && this.input.isKeyDown('KeyR');
+
           lab.stepSimulation(
             FIXED_DT,
             {
@@ -1206,6 +1283,16 @@ export class GameEngine {
               steer: inp.steer,
               handbrake: inp.handbrake,
             },
+            {
+              throttle: inp.throttle,
+              brake: inp.brake,
+              steer: inp.steer,
+              handbrake: inp.handbrake,
+              fireTurret: keyFireTurret,
+              reloadTurret: keyReloadTurret,
+            },
+            () => this.audio.playTurretShot(),
+            (open) => this.audio.playDoorClunk(open),
           );
         } else {
           // Flagship NIGHTFALL Velocity Circuit (Time Trial / Free Drive)
@@ -1269,10 +1356,85 @@ export class GameEngine {
         this.realityLab.updateVisuals(this.elapsedTime, this.vehicle, this.vehicleRig.root);
       }
 
-      this.audio.update(
-        this.vehicle,
-        this.mode !== GameMode.RealityLab || this.realityLab?.activeVehicleId === 'car-cam',
-      );
+      if (this.mode === GameMode.RealityLab && this.realityLab) {
+        const lab = this.realityLab;
+        const vid = lab.activeVehicleId;
+        if (vid === 'car-cam') {
+          this.audio.setVehicleProfile('car');
+          this.audio.setCameraBlend(lab.cameraMode);
+          this.audio.setInduction(this.vehicleConfig.induction);
+          this.audio.update(this.vehicle, true);
+        } else if (vid === 'warhawk') {
+          const wh = lab.warhawk;
+          this.audio.updateLabVehicle({
+            active: true,
+            profile: 'warhawk',
+            cameraMode: lab.cameraMode,
+            rpm: wh.rpm,
+            maxRpm: 7600,
+            throttle: wh.throttleApplied,
+            speedAbs: wh.speedAbs,
+            lateralSpeed: wh.lateralSpeed,
+            slipRatio: wh.slipRatio,
+            boostBar: wh.boostBar,
+            induction: lab.tuning.induction,
+            surface: wh.surface,
+            inWater: wh.inWater,
+            isAirborne: !wh.grounded,
+            shiftTimer: wh.shiftTimer,
+            shiftDir: wh.shiftDir,
+            braking: wh.braking,
+          });
+        } else if (vid === 'bike-cam' || vid === 'bike-marcus') {
+          const bk = vid === 'bike-cam' ? lab.fleet.camBike : lab.fleet.marcusBike;
+          this.audio.updateLabVehicle({
+            active: true,
+            profile: 'dirtbike',
+            cameraMode: lab.cameraMode,
+            rpm: 1300 + (bk.speedAbs / 31) * 8600,
+            maxRpm: 10200,
+            throttle: inp.throttle,
+            speedAbs: bk.speedAbs,
+            lateralSpeed: 0,
+            slipRatio: Math.min(1, Math.abs(bk.leanAngle) * 0.4),
+            boostBar: 0,
+            induction: 'na',
+            surface: bk.surfaceLabel,
+            inWater: bk.inWater,
+            isAirborne: !bk.grounded,
+            shiftTimer: 0,
+            shiftDir: 0,
+            braking: inp.brake > 0.2,
+          });
+        } else if (vid === 'car-marcus') {
+          const mc = lab.fleet.marcusCar;
+          this.audio.updateLabVehicle({
+            active: true,
+            profile: 'car',
+            cameraMode: lab.cameraMode,
+            rpm: 980 + (mc.speedAbs / 42) * 6800,
+            maxRpm: 8000,
+            throttle: inp.throttle,
+            speedAbs: mc.speedAbs,
+            lateralSpeed: 0,
+            slipRatio: mc.braking ? 0.4 : 0.05,
+            boostBar: 0,
+            induction: 'na',
+            surface: sampleFacilityTerrain(mc.x, mc.z).surface,
+            inWater: sampleFacilityTerrain(mc.x, mc.z).inWater,
+            isAirborne: false,
+            shiftTimer: 0,
+            shiftDir: 0,
+            braking: mc.braking,
+          });
+        } else {
+          this.audio.update(this.vehicle, false);
+        }
+      } else {
+        this.audio.setVehicleProfile('car');
+        this.audio.setCameraBlend(this.cameraMode === CameraMode.Cockpit ? 'cockpit' : 'chase');
+        this.audio.update(this.vehicle, true);
+      }
     } else {
       this.accumulator = 0;
       copyVehicleState(this.vehicle, this.renderVehicle);

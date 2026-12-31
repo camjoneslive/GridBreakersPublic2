@@ -61,6 +61,8 @@ export class VehicleAudio {
   private waterFilter: BiquadFilterNode | null = null;
 
   private induction: EngineInduction = 'na';
+  private vehicleProfile: 'car' | 'dirtbike' | 'warhawk' = 'car';
+  private cameraBlend: 'chase' | 'hood' | 'cockpit' | 'gunner' = 'chase';
   private muted = false;
   private initialized = false;
   private lastThrottle = 0;
@@ -71,6 +73,14 @@ export class VehicleAudio {
 
   public setInduction(induction: EngineInduction): void {
     this.induction = induction;
+  }
+
+  public setVehicleProfile(profile: 'car' | 'dirtbike' | 'warhawk'): void {
+    this.vehicleProfile = profile;
+  }
+
+  public setCameraBlend(mode: 'chase' | 'hood' | 'cockpit' | 'gunner'): void {
+    this.cameraBlend = mode;
   }
 
   public unlock(): void {
@@ -688,6 +698,240 @@ export class VehicleAudio {
       osc.start(t);
       osc.stop(t + 0.36);
     });
+  }
+
+  /**
+   * Simulation-driven audio helper for Reality Lab fleet vehicles (Warhawk, Dirt Bikes, Marcus GT).
+   * Reuses the exact same Web Audio oscillators, induction layers, surface noise, and limiter.
+   */
+  public updateLabVehicle(params: {
+    active: boolean;
+    profile: 'car' | 'dirtbike' | 'warhawk';
+    cameraMode: 'chase' | 'hood' | 'cockpit' | 'gunner';
+    rpm: number;
+    maxRpm: number;
+    throttle: number;
+    speedAbs: number;
+    lateralSpeed: number;
+    slipRatio: number;
+    boostBar: number;
+    induction: EngineInduction;
+    surface: string;
+    inWater: boolean;
+    isAirborne: boolean;
+    shiftTimer: number;
+    shiftDir: -1 | 0 | 1;
+    braking: boolean;
+  }): void {
+    if (
+      !this.initialized ||
+      !this.ctx ||
+      !this.engineBus ||
+      !this.subOsc ||
+      !this.combOscA ||
+      !this.combOscB ||
+      !this.combOscC ||
+      !this.harmOsc ||
+      !this.subGain ||
+      !this.harmGain ||
+      !this.growlFilter ||
+      !this.exhaustLp ||
+      !this.exhaustBodyPeak ||
+      !this.intakeGain ||
+      !this.intakeFilter ||
+      !this.lopeLfo ||
+      !this.lopeDepth ||
+      !this.screechGain ||
+      !this.screechFilter ||
+      !this.waterGain ||
+      !this.waterFilter ||
+      !this.turboWhistleOsc ||
+      !this.turboWhistleGain ||
+      !this.turboAirFilter ||
+      !this.turboAirGain ||
+      !this.scWhineOscA ||
+      !this.scWhineOscB ||
+      !this.scWhineFilter ||
+      !this.scWhineGain
+    ) {
+      return;
+    }
+
+    const t = this.ctx.currentTime;
+    if (!params.active || this.muted) {
+      this.engineBus.gain.setTargetAtTime(0, t, 0.06);
+      this.screechGain.gain.setTargetAtTime(0, t, 0.06);
+      this.waterGain.gain.setTargetAtTime(0, t, 0.06);
+      this.turboWhistleGain.gain.setTargetAtTime(0, t, 0.04);
+      this.turboAirGain.gain.setTargetAtTime(0, t, 0.04);
+      this.scWhineGain.gain.setTargetAtTime(0, t, 0.04);
+      return;
+    }
+
+    this.vehicleProfile = params.profile;
+    this.cameraBlend = params.cameraMode;
+    this.induction = params.induction;
+
+    const rpmNorm = Math.max(0, Math.min(1, (params.rpm - 900) / Math.max(1000, params.maxRpm - 900)));
+    const throttle = Math.max(0, Math.min(1, params.throttle));
+    const spec = INDUCTION_SPECS[params.induction];
+    const boostNorm = spec.maxBoostBar > 0 ? Math.min(1, params.boostBar / spec.maxBoostBar) : 0;
+
+    // Distinct drivetrain pitch & harmonic timbre per vehicle class
+    const isBike = params.profile === 'dirtbike';
+    const isWarhawk = params.profile === 'warhawk';
+    const coreFreq = isBike
+      ? 52 + Math.pow(rpmNorm, 1.05) * 195
+      : isWarhawk
+        ? 26 + Math.pow(rpmNorm, 1.03) * 124
+        : 34 + Math.pow(rpmNorm, 1.04) * 156;
+
+    let shiftGainMult = 1.0;
+    if (params.shiftTimer > 0 && params.shiftDir === 1) {
+      shiftGainMult = 0.48;
+      if (params.induction === 'turbo' && this.lastShiftTimer === 0 && boostNorm > 0.22) {
+        this.triggerBlowOffValve(boostNorm);
+      }
+    }
+    this.lastShiftTimer = params.shiftTimer;
+
+    this.subOsc.frequency.setTargetAtTime(coreFreq * 0.5, t, 0.025);
+    this.combOscA.frequency.setTargetAtTime(coreFreq, t, 0.022);
+    this.combOscB.frequency.setTargetAtTime(coreFreq * (isBike ? 2.0 : isWarhawk ? 1.33 : 1.498), t, 0.022);
+    this.combOscC.frequency.setTargetAtTime(coreFreq * (isBike ? 3.01 : 2.005), t, 0.022);
+    this.harmOsc.frequency.setTargetAtTime(coreFreq * (isBike ? 4.5 : 3.98), t, 0.022);
+
+    this.lopeLfo.frequency.setTargetAtTime(isWarhawk ? 5.6 + rpmNorm * 6 : isBike ? 11 + rpmNorm * 14 : 7.2 + rpmNorm * 8, t, 0.06);
+    this.lopeDepth.gain.setTargetAtTime((isWarhawk ? 0.16 : 0.10) * Math.max(0, 1 - rpmNorm * 3.4) + 0.015, t, 0.05);
+
+    // Subtle interior/exterior acoustic filtering based on camera mode
+    const camFilterMult =
+      params.cameraMode === 'cockpit'
+        ? 0.62
+        : params.cameraMode === 'hood'
+          ? 1.12
+          : params.cameraMode === 'gunner'
+            ? 1.18
+            : 0.96;
+    const lpCutoff = ((isWarhawk ? 210 : isBike ? 420 : 260) + rpmNorm * (isWarhawk ? 1180 : 1520) + throttle * 560) * camFilterMult;
+    this.exhaustLp.frequency.setTargetAtTime(Math.max(180, lpCutoff), t, 0.04);
+    this.growlFilter.frequency.setTargetAtTime((isWarhawk ? 165 : isBike ? 390 : 240) + rpmNorm * 720, t, 0.04);
+    this.exhaustBodyPeak.frequency.setTargetAtTime(isWarhawk ? 96 + rpmNorm * 75 : isBike ? 210 + rpmNorm * 160 : 135 + rpmNorm * 125, t, 0.04);
+
+    this.subGain.gain.setTargetAtTime(isWarhawk ? 0.62 : isBike ? 0.24 : 0.44, t, 0.04);
+    this.harmGain.gain.setTargetAtTime(Math.max(0.02, Math.pow(rpmNorm, 1.6) * (isBike ? 0.24 : 0.16)), t, 0.035);
+    this.intakeFilter.frequency.setTargetAtTime(520 + rpmNorm * 1300, t, 0.04);
+    this.intakeGain.gain.setTargetAtTime(0.015 + throttle * (0.05 + rpmNorm * 0.12), t, 0.03);
+
+    // Induction layers
+    if (!isBike && params.induction === 'turbo') {
+      this.turboWhistleOsc.frequency.setTargetAtTime(1350 + boostNorm * 3200, t, 0.04);
+      this.turboWhistleGain.gain.setTargetAtTime(boostNorm * (isWarhawk ? 0.11 : 0.09), t, 0.04);
+      this.turboAirFilter.frequency.setTargetAtTime(2100 + boostNorm * 2300, t, 0.04);
+      this.turboAirGain.gain.setTargetAtTime(boostNorm * (0.06 + throttle * 0.11), t, 0.04);
+    } else {
+      this.turboWhistleGain.gain.setTargetAtTime(0, t, 0.05);
+      this.turboAirGain.gain.setTargetAtTime(0, t, 0.05);
+    }
+
+    if (!isBike && params.induction === 'supercharged') {
+      const whineBase = (isWarhawk ? 520 : 620) + rpmNorm * 2200;
+      this.scWhineOscA.frequency.setTargetAtTime(whineBase, t, 0.025);
+      this.scWhineOscB.frequency.setTargetAtTime(whineBase * 1.49, t, 0.025);
+      this.scWhineFilter.frequency.setTargetAtTime(whineBase * 1.25, t, 0.03);
+      this.scWhineGain.gain.setTargetAtTime(0.02 + rpmNorm * (0.055 + throttle * 0.09), t, 0.03);
+    } else {
+      this.scWhineGain.gain.setTargetAtTime(0, t, 0.05);
+    }
+
+    const camVolMult = params.cameraMode === 'cockpit' ? 0.84 : params.cameraMode === 'gunner' ? 0.92 : 1.0;
+    const baseGain = (isWarhawk ? 0.18 : 0.13) + rpmNorm * 0.21 + throttle * 0.16;
+    this.engineBus.gain.setTargetAtTime(baseGain * shiftGainMult * camVolMult, t, 0.03);
+
+    // Lift-off BOV flutter & overrun pop
+    if (this.lastThrottle - throttle > 0.34 && rpmNorm > 0.38 && params.speedAbs > 6) {
+      this.triggerOverrunBurble(rpmNorm);
+      if (!isBike && params.induction === 'turbo' && this.lastBoost > 0.28) {
+        this.triggerBlowOffValve(Math.min(1, this.lastBoost / Math.max(0.1, spec.maxBoostBar)));
+      }
+    }
+    this.lastThrottle = throttle;
+    this.lastBoost = params.boostBar;
+
+    // Surface-aware rolling noise & brake squeal
+    if (this.tirePanner) {
+      this.tirePanner.pan.setTargetAtTime(Math.max(-0.55, Math.min(0.55, params.lateralSpeed * 0.06)), t, 0.06);
+    }
+
+    if (params.isAirborne) {
+      this.screechGain.gain.setTargetAtTime(0, t, 0.04);
+      this.waterGain.gain.setTargetAtTime(0, t, 0.05);
+      return;
+    }
+
+    const surf = params.surface.toLowerCase();
+    const isLoose = surf.includes('gravel') || surf.includes('sand') || surf.includes('mud') || surf.includes('grass') || surf.includes('rock') || surf.includes('snow');
+    if (params.inWater && params.speedAbs > 2) {
+      this.waterFilter.frequency.setTargetAtTime(920 + Math.min(1, params.speedAbs / 24) * 1100, t, 0.06);
+      this.waterGain.gain.setTargetAtTime(Math.min(0.19, params.speedAbs / 70), t, 0.06);
+      this.screechGain.gain.setTargetAtTime(0.05, t, 0.06);
+    } else {
+      this.waterGain.gain.setTargetAtTime(0, t, 0.08);
+      if (isLoose && params.speedAbs > 2.2) {
+        this.screechFilter.frequency.setTargetAtTime(
+          surf.includes('mud') ? 175 : surf.includes('sand') ? 410 : surf.includes('rock') ? 140 : surf.includes('snow') ? 540 : 285,
+          t,
+          0.05,
+        );
+        this.screechFilter.Q.setTargetAtTime(1.15, t, 0.05);
+        this.screechGain.gain.setTargetAtTime(Math.min(0.20, params.speedAbs / 80), t, 0.05);
+      } else if ((params.slipRatio > 0.2 || (params.braking && params.speedAbs > 8)) && params.speedAbs > 3.5) {
+        this.screechFilter.frequency.setTargetAtTime(1280 + params.slipRatio * 560, t, 0.04);
+        this.screechFilter.Q.setTargetAtTime(4.0, t, 0.04);
+        this.screechGain.gain.setTargetAtTime(Math.min(0.16, 0.04 + params.slipRatio * 0.14), t, 0.04);
+      } else {
+        this.screechGain.gain.setTargetAtTime(0, t, 0.06);
+      }
+    }
+  }
+
+  /** Punchy rotary turret cannon round — low thump + metallic snap */
+  public playTurretShot(): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(165 + Math.random() * 28, t);
+    osc.frequency.exponentialRampToValueAtTime(46, t + 0.065);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1350, t);
+    lp.frequency.exponentialRampToValueAtTime(320, t + 0.07);
+    g.gain.setValueAtTime(0.26, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.08);
+  }
+
+  /** Subtle mechanical door latch / clunk for staged passenger entry/exit */
+  public playDoorClunk(open: boolean): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(open ? 185 : 132, t);
+    osc.frequency.exponentialRampToValueAtTime(open ? 92 : 48, t + 0.09);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.12);
   }
 
   public dispose(): void {
