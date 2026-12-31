@@ -76,6 +76,11 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touchControls: TouchControlsMode.Auto,
   steeringStyle: 'slider',
   steeringDeadZone: 0.03,
+  touchLookSensitivity: 1.0,
+  touchJoystickSize: 128,
+  touchButtonSize: 60,
+  touchButtonOpacity: 0.7,
+  touchJoystickOffset: 4,
   adaptivePerformance: true,
   showPerfOverlay: false,
   muted: false,
@@ -124,6 +129,41 @@ export function loadSettings(): GameSettings {
           : DEFAULT_SETTINGS.steeringDeadZone,
         0.0,
         0.12,
+      ),
+      touchLookSensitivity: clamp(
+        typeof parsed.touchLookSensitivity === 'number'
+          ? parsed.touchLookSensitivity
+          : DEFAULT_SETTINGS.touchLookSensitivity,
+        0.5,
+        2.0,
+      ),
+      touchJoystickSize: clamp(
+        typeof parsed.touchJoystickSize === 'number'
+          ? parsed.touchJoystickSize
+          : DEFAULT_SETTINGS.touchJoystickSize,
+        88,
+        148,
+      ),
+      touchButtonSize: clamp(
+        typeof parsed.touchButtonSize === 'number'
+          ? parsed.touchButtonSize
+          : DEFAULT_SETTINGS.touchButtonSize,
+        48,
+        76,
+      ),
+      touchButtonOpacity: clamp(
+        typeof parsed.touchButtonOpacity === 'number'
+          ? parsed.touchButtonOpacity
+          : DEFAULT_SETTINGS.touchButtonOpacity,
+        0.35,
+        0.9,
+      ),
+      touchJoystickOffset: clamp(
+        typeof parsed.touchJoystickOffset === 'number'
+          ? parsed.touchJoystickOffset
+          : DEFAULT_SETTINGS.touchJoystickOffset,
+        0,
+        20,
       ),
       adaptivePerformance:
         typeof parsed.adaptivePerformance === 'boolean'

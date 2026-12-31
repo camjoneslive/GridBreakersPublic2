@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  applyCharacterLook,
   createInitialRoster,
   resolveCharacterCollisions,
   stepCharacterPhysics,
@@ -171,6 +172,17 @@ describe('Character Core', () => {
       roster.slice(1).map((c) => c.name),
       ['Marcus', 'Maya', 'Elena', 'Devon'],
     );
+  });
+
+  it('applies full-angle camera look while clamping vertical aim', () => {
+    const [cam] = createInitialRoster();
+    const initialYaw = cam.yaw;
+    applyCharacterLook(cam, 0.5, 0.25);
+    assert.ok(Math.abs(cam.yaw - (initialYaw + 0.5)) < 1e-8);
+    assert.equal(cam.pitch, 0.25);
+
+    applyCharacterLook(cam, 0, 10);
+    assert.equal(cam.pitch, 0.65);
   });
 
   it('steps locomotion, ragdoll impulse/constraints, and smooth recovery', () => {

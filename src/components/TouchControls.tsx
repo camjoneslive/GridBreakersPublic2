@@ -4,6 +4,8 @@ import { SteeringStyle, TouchControlName } from '../game/types';
 
 interface TouchControlsProps {
   steeringStyle: SteeringStyle;
+  buttonSize: number;
+  buttonOpacity: number;
   onAnalogSteer: (pointerId: number, rawValue: number, active: boolean) => void;
   onAnalogPedal: (pointerId: number, rawValue: number, active: boolean) => void;
   onPointerControl: (
@@ -18,6 +20,9 @@ interface HoldButtonProps {
   control: TouchControlName;
   label: string;
   className: string;
+  size: number;
+  height?: number;
+  opacity: number;
   onPointerChange: (pointerId: number, control: TouchControlName, active: boolean) => void;
   children: React.ReactNode;
 }
@@ -26,6 +31,9 @@ const HoldButton: React.FC<HoldButtonProps> = ({
   control,
   label,
   className,
+  size,
+  height = size,
+  opacity,
   onPointerChange,
   children,
 }) => {
@@ -88,6 +96,7 @@ const HoldButton: React.FC<HoldButtonProps> = ({
       onLostPointerCapture={releasePointer}
       onContextMenu={(e) => e.preventDefault()}
       className={`touch-btn pointer-events-auto select-none flex flex-col items-center justify-center rounded-2xl border border-white/28 bg-[#0c121a]/78 text-white shadow-lg shadow-black/35 ${className}`}
+      style={{ width: size, height, opacity }}
     >
       {children}
     </button>
@@ -96,12 +105,13 @@ const HoldButton: React.FC<HoldButtonProps> = ({
 
 interface AnalogSteerSliderProps {
   onAnalogSteer: (pointerId: number, rawValue: number, active: boolean) => void;
+  opacity: number;
 }
 
 /**
  * Left-Thumb Horizontal Analog Drag Steering Control (-1.0 left .. +1.0 right).
  */
-const AnalogSteerSlider: React.FC<AnalogSteerSliderProps> = ({ onAnalogSteer }) => {
+const AnalogSteerSlider: React.FC<AnalogSteerSliderProps> = ({ onAnalogSteer, opacity }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const puckRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
@@ -210,6 +220,7 @@ const AnalogSteerSlider: React.FC<AnalogSteerSliderProps> = ({ onAnalogSteer }) 
       onLostPointerCapture={handleUp}
       onContextMenu={(e) => e.preventDefault()}
       className="analog-steer-zone pointer-events-auto relative select-none w-[200px] sm:w-[238px] h-[78px] sm:h-[88px] rounded-2xl border border-sky-300/32 bg-[#0a121d]/80 shadow-lg shadow-black/45 overflow-hidden flex items-center justify-center pt-3.5"
+      style={{ opacity }}
     >
       <div className="relative w-[84%] h-[42%] rounded-full border border-white/14 bg-black/38 flex items-center">
         <div className="absolute inset-x-[12%] flex items-center justify-between pointer-events-none">
@@ -246,6 +257,7 @@ const AnalogSteerSlider: React.FC<AnalogSteerSliderProps> = ({ onAnalogSteer }) 
 
 interface AnalogPedalSliderProps {
   onAnalogPedal: (pointerId: number, rawValue: number, active: boolean) => void;
+  opacity: number;
 }
 
 /**
@@ -253,7 +265,7 @@ interface AnalogPedalSliderProps {
  * Center = 0 (coasting). Drag UP = 0..100% Throttle. Drag DOWN = 0..100% Brake/Reverse.
  * Mutually exclusive on one smooth axis; zero-GC DOM ref feedback.
  */
-const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal }) => {
+const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal, opacity }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const puckRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
@@ -384,6 +396,7 @@ const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal }) 
       onLostPointerCapture={handleUp}
       onContextMenu={(e) => e.preventDefault()}
       className="analog-steer-zone pointer-events-auto relative select-none w-[82px] sm:w-[92px] h-[168px] sm:h-[190px] rounded-2xl border border-sky-300/32 bg-[#0a121d]/82 shadow-lg shadow-black/45 overflow-hidden flex items-center justify-center"
+      style={{ opacity }}
     >
       {/* Top GAS & Bottom BRK directional cues */}
       <div className="absolute top-1.5 inset-x-0 flex flex-col items-center pointer-events-none">
@@ -432,6 +445,8 @@ const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal }) 
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
   steeringStyle,
+  buttonSize,
+  buttonOpacity,
   onAnalogSteer,
   onAnalogPedal,
   onPointerControl,
@@ -450,12 +465,14 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     >
       {/* Left Thumb: Horizontal Analog Drag Steering (or Buttons fallback) */}
       {steeringStyle === 'slider' ? (
-        <AnalogSteerSlider onAnalogSteer={onAnalogSteer} />
+        <AnalogSteerSlider onAnalogSteer={onAnalogSteer} opacity={buttonOpacity} />
       ) : (
         <div className="flex items-center gap-2.5 sm:gap-3.5">
           <HoldButton
             control="left"
             label="Steer left"
+            size={buttonSize}
+            opacity={buttonOpacity}
             className="w-[72px] h-[72px] sm:w-[86px] sm:h-[86px]"
             onPointerChange={onPointerControl}
           >
@@ -464,6 +481,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           <HoldButton
             control="right"
             label="Steer right"
+            size={buttonSize}
+            opacity={buttonOpacity}
             className="w-[72px] h-[72px] sm:w-[86px] sm:h-[86px]"
             onPointerChange={onPointerControl}
           >
@@ -478,6 +497,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           <HoldButton
             control="handbrake"
             label="Handbrake drift"
+            size={buttonSize}
+            opacity={buttonOpacity}
             className="touch-btn-hb w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] text-xs font-display font-bold tracking-wider uppercase bg-[#2a2212]/78 border-amber-300/35"
             onPointerChange={onPointerControl}
           >
@@ -486,13 +507,15 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               Drift
             </span>
           </HoldButton>
-          <AnalogPedalSlider onAnalogPedal={onAnalogPedal} />
+          <AnalogPedalSlider onAnalogPedal={onAnalogPedal} opacity={buttonOpacity} />
         </div>
       ) : (
         <div className="flex items-end gap-2 sm:gap-3">
           <HoldButton
             control="handbrake"
             label="Handbrake drift"
+            size={buttonSize}
+            opacity={buttonOpacity}
             className="touch-btn-hb w-[56px] h-[56px] sm:w-[66px] sm:h-[66px] text-xs font-display font-bold tracking-wider uppercase bg-[#2a2212]/78 border-amber-300/35"
             onPointerChange={onPointerControl}
           >
@@ -504,6 +527,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           <HoldButton
             control="brake"
             label="Brake or reverse"
+            size={buttonSize}
+            opacity={buttonOpacity}
             className="touch-btn-brake w-[68px] h-[68px] sm:w-[78px] sm:h-[78px] text-xs font-display font-bold tracking-wider uppercase bg-[#2c1215]/80 border-red-300/35"
             onPointerChange={onPointerControl}
           >
@@ -512,6 +537,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           <HoldButton
             control="throttle"
             label="Gas accelerate"
+            size={buttonSize}
+            height={buttonSize * 1.45}
+            opacity={buttonOpacity}
             className="w-[74px] h-[94px] sm:w-[86px] sm:h-[108px] text-sm sm:text-base font-display font-bold tracking-wider uppercase bg-[#132138]/84 border-sky-300/45"
             onPointerChange={onPointerControl}
           >

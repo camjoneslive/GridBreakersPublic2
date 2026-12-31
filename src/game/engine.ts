@@ -106,7 +106,8 @@ export class GameEngine {
   private shiftWorld: ShiftWorldRig | null = null;
   private stuntWorld: StuntWorldRig | null = null;
   private realityLab: RealityLabSystem | null = null;
-  private labVirtualMove = { fwd: 0, turn: 0, sprint: false };
+  private readonly labVirtualMove = { fwd: 0, right: 0, sprint: false };
+  private labVirtualJump = false;
   private garageStage: GarageStageRig | null = null;
   private rain: RainSystem | null = null;
   private pipeline: CinematicPipeline | null = null;
@@ -665,6 +666,10 @@ export class GameEngine {
     this.syncBodyState();
     if (next === GameState.Paused || next === GameState.Title || next === GameState.Finished) {
       this.input.clearAll();
+      this.labVirtualMove.fwd = 0;
+      this.labVirtualMove.right = 0;
+      this.labVirtualMove.sprint = false;
+      this.labVirtualJump = false;
       this.audio.silenceLoops();
       if (next !== GameState.Paused && this.cinematic.isActive()) {
         this.cinematic.cancel();
@@ -749,8 +754,31 @@ export class GameEngine {
     this.emitSnapshot(true);
   }
 
-  public labSetVirtualMove(fwd: number, turn: number, sprint: boolean): void {
-    this.labVirtualMove = { fwd, turn, sprint };
+  public labSetVirtualMove(fwd: number, right: number, sprint: boolean): void {
+    const hasInput = fwd !== 0 || right !== 0 || sprint;
+    const hadInput =
+      this.labVirtualMove.fwd !== 0 ||
+      this.labVirtualMove.right !== 0 ||
+      this.labVirtualMove.sprint;
+    if (hasInput && !hadInput) this.audio.unlock();
+    const magnitude = Math.hypot(fwd, right);
+    const scale = magnitude > 1 ? 1 / magnitude : 1;
+    this.labVirtualMove.fwd = Math.max(-1, Math.min(1, fwd * scale));
+    this.labVirtualMove.right = Math.max(-1, Math.min(1, right * scale));
+    this.labVirtualMove.sprint = sprint;
+  }
+
+  public labSetVirtualJump(active: boolean): void {
+    if (active) this.audio.unlock();
+    this.labVirtualJump = active;
+  }
+
+  public labLookCamera(deltaX: number, deltaY: number): void {
+    if (this.mode !== GameMode.RealityLab || this.gameState !== GameState.Playing) return;
+    this.realityLab?.lookCamera(
+      deltaX * 0.0035 * this.settings.touchLookSensitivity,
+      deltaY * 0.0035 * this.settings.touchLookSensitivity,
+    );
   }
 
   public setCameraMode(mode: CameraMode): void {
@@ -776,6 +804,10 @@ export class GameEngine {
 
   public clearTouchInputs(): void {
     this.input.clearTouch();
+    this.labVirtualMove.fwd = 0;
+    this.labVirtualMove.right = 0;
+    this.labVirtualMove.sprint = false;
+    this.labVirtualJump = false;
   }
 
   public forceResize(): void {
@@ -968,8 +1000,7 @@ export class GameEngine {
           const cam = lab.roster[0];
           const turnKey =
             (this.input.isKeyDown('KeyD') || this.input.isKeyDown('ArrowRight') ? 1 : 0) -
-            (this.input.isKeyDown('KeyA') || this.input.isKeyDown('ArrowLeft') ? 1 : 0) +
-            this.labVirtualMove.turn;
+            (this.input.isKeyDown('KeyA') || this.input.isKeyDown('ArrowLeft') ? 1 : 0);
           const fwdKey =
             (this.input.isKeyDown('KeyW') || this.input.isKeyDown('ArrowUp') ? 1 : 0) -
             (this.input.isKeyDown('KeyS') || this.input.isKeyDown('ArrowDown') ? 1 : 0) +
@@ -1012,9 +1043,9 @@ export class GameEngine {
             FIXED_DT,
             {
               moveForward: Math.max(-1, Math.min(1, fwdKey)),
-              moveRight: 0,
+              moveRight: this.labVirtualMove.right,
               sprint: this.input.isKeyDown('ShiftLeft') || this.input.isKeyDown('ShiftRight') || this.labVirtualMove.sprint,
-              jump: this.input.isKeyDown('Space'),
+              jump: this.input.isKeyDown('Space') || this.labVirtualJump,
             },
             this.vehicle,
             () => this.audio.playImpact(0.18),

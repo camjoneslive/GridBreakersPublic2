@@ -234,6 +234,21 @@ export default function App() {
     engineRef.current?.clearTouchInputs();
   }, []);
 
+  const handleLabVirtualMove = useCallback(
+    (fwd: number, right: number, sprint: boolean) => {
+      engineRef.current?.labSetVirtualMove(fwd, right, sprint);
+    },
+    [],
+  );
+
+  const handleLabVirtualJump = useCallback((active: boolean) => {
+    engineRef.current?.labSetVirtualJump(active);
+  }, []);
+
+  const handleLabLook = useCallback((deltaX: number, deltaY: number) => {
+    engineRef.current?.labLookCamera(deltaX, deltaY);
+  }, []);
+
   const handlePointerControl = useCallback(
     (
       pointerId: number,
@@ -362,9 +377,10 @@ export default function App() {
                     engineRef.current?.clearTouchInputs();
                     engineRef.current?.setGameState(GameState.Paused);
                   }}
-                  onVirtualMove={(fwd, turn, sprint) =>
-                    engineRef.current?.labSetVirtualMove(fwd, turn, sprint)
-                  }
+                  onVirtualMove={handleLabVirtualMove}
+                  onVirtualJump={handleLabVirtualJump}
+                  onLook={handleLabLook}
+                  touchSettings={settings}
                 />
               ) : (
                 <Hud
@@ -408,6 +424,8 @@ export default function App() {
                 (snap.mode !== GameMode.RealityLab || snap.realityLab?.controllingVehicle) && (
                   <TouchControls
                     steeringStyle={settings.steeringStyle}
+                    buttonSize={settings.touchButtonSize}
+                    buttonOpacity={settings.touchButtonOpacity}
                     onAnalogSteer={handleAnalogSteer}
                     onAnalogPedal={handleAnalogPedal}
                     onPointerControl={handlePointerControl}
