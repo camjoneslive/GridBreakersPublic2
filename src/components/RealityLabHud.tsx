@@ -29,6 +29,11 @@ interface RealityLabHudProps {
   onSetReplayCamera: (cam: ReplayCameraAngle) => void;
   onToggleDiagnostics: () => void;
   onResetLab: () => void;
+  onResetWalls: () => void;
+  onResetVehicles: () => void;
+  onResetNpcs: () => void;
+  onResetProps: () => void;
+  onToggleElenaCommand: () => void;
   onRagdollTest: () => void;
   onPauseMenu: () => void;
   onVirtualMove: (fwd: number, right: number, sprint: boolean) => void;
@@ -167,6 +172,11 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
   onSetReplayCamera,
   onToggleDiagnostics,
   onResetLab,
+  onResetWalls,
+  onResetVehicles,
+  onResetNpcs,
+  onResetProps,
+  onToggleElenaCommand,
   onRagdollTest,
   onPauseMenu,
   onVirtualMove,
@@ -388,10 +398,10 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
               <span>Reality Lab</span>
             </div>
             <div className="font-display font-bold text-lg leading-tight text-white">
-              {snap.controllingVehicleKind === 'vx01'
-                ? 'Driving VX-01'
-                : snap.controllingVehicleKind === 'dirtbike'
-                  ? `Dirt Bike · ${snap.bikeSpeedKmh} km/h`
+              {snap.controllingVehicleKind === 'dirtbike'
+                ? `${snap.activeVehicleLabel ?? 'Dirt Bike'} · ${snap.bikeSpeedKmh} km/h`
+                : snap.controllingVehicleKind === 'vx01'
+                  ? `Driving ${snap.activeVehicleLabel ?? 'VX-01'}`
                   : `Cam · ${snap.posture.toUpperCase()}`}
             </div>
             <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-300">
@@ -461,7 +471,7 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
 
       {/* Collapsible Experiment & NPC Roster Panel */}
       {labDrawerOpen && (
-        <aside className="pointer-events-auto fixed right-2 sm:right-3 top-14 z-30 w-[248px] rounded-xl border border-white/15 bg-[#0b1218] p-3 space-y-3 shadow-2xl max-h-[76dvh] overflow-y-auto text-xs">
+        <aside className="pointer-events-auto fixed right-2 sm:right-3 top-16 z-30 w-[252px] rounded-xl border border-white/15 bg-[#0b1218] p-3 space-y-3 shadow-2xl max-h-[75dvh] overflow-y-auto text-xs">
           <section className="space-y-1.5">
             <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-300">
               Experiment Controls
@@ -548,6 +558,71 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
                 <span>Metrics</span>
               </button>
             </div>
+
+            {/* Granular Station Resets */}
+            <div className="pt-1.5 space-y-1">
+              <div className="text-[9px] font-semibold uppercase tracking-widest text-slate-400">
+                Reset Stations
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                <button type="button" onClick={onResetWalls} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[10px] font-semibold cursor-pointer">
+                  Walls
+                </button>
+                <button type="button" onClick={onResetVehicles} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[10px] font-semibold cursor-pointer">
+                  Fleet
+                </button>
+                <button type="button" onClick={onResetNpcs} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[10px] font-semibold cursor-pointer">
+                  NPCs
+                </button>
+                <button type="button" onClick={onResetProps} className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[10px] font-semibold cursor-pointer">
+                  Props
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Elena Companion Control */}
+          <section className="pt-2 border-t border-white/10 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-sky-300">
+                  Elena Companion
+                </div>
+                <div className="text-[10px] text-slate-300 truncate">{snap.elenaStatus}</div>
+              </div>
+              <button
+                type="button"
+                data-testid="lab-elena-toggle"
+                onClick={onToggleElenaCommand}
+                className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wide shrink-0 cursor-pointer border ${
+                  snap.elenaCommand === 'follow'
+                    ? 'bg-emerald-600/30 border-emerald-400/50 text-emerald-200'
+                    : 'bg-amber-600/30 border-amber-400/50 text-amber-200'
+                }`}
+              >
+                {snap.elenaCommand === 'follow' ? 'Follow' : 'Wait'}
+              </button>
+            </div>
+          </section>
+
+          {/* 4-Vehicle Fleet Status */}
+          <section className="pt-2 border-t border-white/10 space-y-1">
+            <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-300">
+              Vehicle Fleet (4)
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {snap.fleetSummary.map((v) => (
+                <div key={v.id} className="rounded bg-white/[0.04] px-1.5 py-1">
+                  <div className="text-[10px] font-semibold text-white truncate">{v.label}</div>
+                  <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono-num">
+                    <span>{v.occupiedBy ?? 'Parked'}</span>
+                    {v.kind === 'car' && (
+                      <span className={v.damagePct > 0 ? 'text-amber-300' : ''}>{v.damagePct}%</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           </section>
 
           {/* 4 Permanent Autonomous NPCs */}
@@ -573,6 +648,22 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
               </div>
             ))}
           </section>
+
+          {/* Compact Experiment Log */}
+          {snap.experimentLog.length > 0 && (
+            <section className="pt-2 border-t border-white/10 space-y-1">
+              <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-300">
+                Experiment Log
+              </div>
+              <div className="space-y-0.5 text-[10px] text-slate-300 font-mono-num">
+                {snap.experimentLog.slice(0, 5).map((entry, idx) => (
+                  <div key={`${idx}-${entry}`} className="truncate text-slate-300/90">
+                    · {entry}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </aside>
       )}
 
@@ -787,7 +878,7 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
             onClick={onInteract}
             className="pointer-events-auto rounded-xl border border-amber-300/65 bg-[#1a1409]/92 px-4 py-2 text-xs font-bold uppercase tracking-wide text-amber-100 shadow-lg"
           >
-            {snap.controllingVehicleKind === 'dirtbike' ? 'Exit Bike' : 'Exit VX-01'}
+            Exit {snap.activeVehicleLabel ?? (snap.controllingVehicleKind === 'dirtbike' ? 'Bike' : 'VX-01')}
           </button>
         </div>
       )}

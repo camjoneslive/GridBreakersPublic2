@@ -1,5 +1,6 @@
 import { clampToFacilityBounds, isPointInWater, sampleFacilityTerrain, WATER_BASIN } from './environmentCore';
 import { MaterialId, MATTER_SPECS } from './matterCore';
+import { FleetVehicleId } from './vehicleFleet';
 
 export interface InteractiveDoor {
   id: string;
@@ -54,6 +55,11 @@ export function createFacilityInteractions(): FacilityInteractions {
     { id: 'prop-concrete-1', label: 'Concrete Block', mat: 'concrete', x: -14, z: -16, size: 0.68 },
     { id: 'prop-fabric-1', label: 'Sandbag', mat: 'fabric', x: -22, z: -20, size: 0.66 },
     { id: 'prop-alum-1', label: 'Alum Case', mat: 'aluminum', x: -10, z: -22, size: 0.64 },
+    // Additional proving-ground movable crash cones / crates
+    { id: 'prop-plastic-2', label: 'Crash Barrier', mat: 'plastic', x: -34, z: -55, size: 0.8 },
+    { id: 'prop-plastic-3', label: 'Crash Barrier', mat: 'plastic', x: -30, z: -55, size: 0.8 },
+    { id: 'prop-wood-3', label: 'Wood Pallet', mat: 'wood', x: -58, z: -50, size: 0.82 },
+    { id: 'prop-rubber-2', label: 'Tire Stack', mat: 'rubber', x: -72, z: 24, size: 0.78 },
   ];
 
   const props: PhysicsProp[] = propDefs.map((d) => {
@@ -115,7 +121,6 @@ export function stepFacilityInteractions(
     p.vy -= 16.5 * safeDt;
     if (terr.inWater) {
       const submerge = Math.max(0, Math.min(1, (WATER_BASIN.surfaceY - (p.y - p.size * 0.5)) / p.size));
-      // Material-driven buoyancy (>1 floats up, <1 sinks cleanly!)
       p.vy += submerge * spec.buoyancyFactor * 16.5 * safeDt;
       p.vx += WATER_BASIN.baseCurrentX * state.currentMultiplier * submerge * 1.45 * safeDt;
       p.vx *= Math.pow(0.28, safeDt);
@@ -127,7 +132,6 @@ export function stepFacilityInteractions(
     p.y += p.vy * safeDt;
     p.z += p.vz * safeDt;
 
-    // Keep floating props drifting gently inside water basin walls
     if (terr.inWater) {
       const margin = p.size * 0.6;
       if (p.x > WATER_BASIN.maxX - margin) {
@@ -155,8 +159,16 @@ export function stepFacilityInteractions(
   }
 }
 
+export interface FleetPromptCandidate {
+  id: FleetVehicleId | 'vx01' | 'bike-player';
+  kind: 'car' | 'dirtbike';
+  label: string;
+  x: number;
+  z: number;
+}
+
 export type NearestInteraction =
-  | { kind: 'vehicle'; id: 'vx01' | 'bike-player'; label: string; dist: number }
+  | { kind: 'vehicle'; id: FleetVehicleId | 'vx01' | 'bike-player'; label: string; dist: number }
   | { kind: 'door'; id: string; label: string; dist: number }
   | { kind: 'switch'; id: string; label: string; dist: number }
   | { kind: 'prop'; id: string; label: string; dist: number }
@@ -171,13 +183,22 @@ export function findNearestInteraction(
   inVehicle: boolean,
   interactions: FacilityInteractions,
   bikePos?: { x: number; z: number },
-  activeVehicleId: 'vx01' | 'bike-player' = 'vx01',
+  activeVehicleId: FleetVehicleId | 'vx01' | 'bike-player' = 'vx01',
+  extraVehicles?: FleetPromptCandidate[],
 ): NearestInteraction | null {
   if (inVehicle) {
+    const exitLabel =
+      activeVehicleId === 'bike-player' || activeVehicleId === 'bike-cam'
+        ? 'Exit Bike (E)'
+        : activeVehicleId === 'bike-marcus'
+          ? "Exit Marcus's Bike (E)"
+          : activeVehicleId === 'car-marcus'
+            ? "Exit Marcus's GT (E)"
+            : 'Exit VX-01 (E)';
     return {
       kind: 'vehicle',
       id: activeVehicleId,
-      label: activeVehicleId === 'bike-player' ? 'Exit Bike (E)' : 'Exit VX-01 (E)',
+      label: exitLabel,
       dist: 0,
     };
   }
@@ -190,12 +211,23 @@ export function findNearestInteraction(
     if (!best || cand.dist < best.dist) best = cand;
   };
 
-  const vDist = Math.hypot(x - vehicleX, z - vehicleZ);
-  if (vDist < 4.2) check({ kind: 'vehicle', id: 'vx01', label: 'Drive VX-01 (E)', dist: vDist });
+  if (extraVehicles && extraVehicles.length > 0) {
+    for (const v of extraVehicles) {
+      const dist = Math.hypot(x - v.x, z - v.z);
+      const radius = v.kind === 'car' ? 4.2 : 3.4;
+      if (dist < radius) {
+        const verb = v.kind === 'car' ? 'Drive' : 'Ride';
+        check({ kind: 'vehicle', id: v.id, label: `${verb} ${v.label} (E)`, dist });
+      }
+    }
+  } else {
+    const vDist = Math.hypot(x - vehicleX, z - vehicleZ);
+    if (vDist < 4.2) check({ kind: 'vehicle', id: 'vx01', label: 'Drive VX-01 (E)', dist: vDist });
 
-  if (bikePos) {
-    const bDist = Math.hypot(x - bikePos.x, z - bikePos.z);
-    if (bDist < 3.4) check({ kind: 'vehicle', id: 'bike-player', label: 'Ride Bike (E)', dist: bDist });
+    if (bikePos) {
+      const bDist = Math.hypot(x - bikePos.x, z - bikePos.z);
+      if (bDist < 3.4) check({ kind: 'vehicle', id: 'bike-player', label: 'Ride Bike (E)', dist: bDist });
+    }
   }
 
   for (const d of interactions.doors) {

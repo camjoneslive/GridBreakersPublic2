@@ -287,3 +287,39 @@ export function stepDirtBikePhysics(
   bike.wheelSpin += (bike.speed / 0.33) * safeDt;
   return { landedHard, tippedOver };
 }
+
+export interface VehicleSeatAnchor {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  roll: number;
+  pitch: number;
+}
+
+/**
+ * Returns the exact world seat anchor for driver saddle or rear pillion passenger on a dirt bike,
+ * rotating cleanly with heading, chassis lean, suspension compression, and pitch.
+ */
+export function getDirtBikeSeatWorld(
+  bike: DirtBikeState,
+  seat: 'driver' | 'passenger',
+): VehicleSeatAnchor {
+  const localX = seat === 'driver' ? -0.14 : -0.66;
+  const suspDrop = (bike.frontSuspension + bike.rearSuspension) * 0.08;
+  const localY = (seat === 'driver' ? 0.86 : 0.92) - suspDrop;
+  const cosH = Math.cos(bike.heading);
+  const sinH = Math.sin(bike.heading);
+  // Lateral lean shifts rider hip center outward/downward consistently with bike body roll
+  const latShift = Math.sin(bike.leanAngle) * localY * 0.65;
+  const vertY = Math.cos(bike.leanAngle) * localY;
+  return {
+    x: bike.x + cosH * localX - sinH * latShift,
+    y: bike.y + vertY,
+    z: bike.z + sinH * localX + cosH * latShift,
+    yaw: bike.heading,
+    roll: bike.leanAngle * (seat === 'driver' ? 0.92 : 0.86),
+    pitch: bike.pitch,
+  };
+}
+

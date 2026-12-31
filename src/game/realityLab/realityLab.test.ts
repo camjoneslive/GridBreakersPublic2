@@ -8,17 +8,22 @@ import {
   toggleCharacterWeapon,
   triggerCharacterReload,
   triggerRagdoll,
+  triggerStumble,
 } from './characterCore';
 import {
   createDirtBike,
+  getDirtBikeSeatWorld,
   resetDirtBike,
   stepDirtBikePhysics,
 } from './dirtBikeCore';
 import {
   clampToFacilityBounds,
+  FACILITY_BOUNDS,
+  HIGH_SPEED_STRAIGHT,
   isPointInWater,
   LAB_SURFACES,
   sampleFacilityTerrain,
+  SKIDPAD,
   WATER_BASIN,
 } from './environmentCore';
 import {
@@ -47,6 +52,12 @@ import {
   createVehicleDamageState,
   resolveVehicleCharacterCollisions,
 } from './vehicleDamageCore';
+import {
+  createLabVehicleFleet,
+  FLEET_SPAWNS,
+  getCarSeatWorld,
+  resetLabVehicleFleet,
+} from './vehicleFleet';
 import { SurfaceType, VehicleState } from '../types';
 
 function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
@@ -155,7 +166,7 @@ describe('Environment Core', () => {
     assert.equal(sampleFacilityTerrain(5, 30).surface, 'rock');
     assert.equal(sampleFacilityTerrain(5, 34).surface, 'snow');
     assert.equal(sampleFacilityTerrain(5, 38).surface, 'ice');
-    assert.equal(sampleFacilityTerrain(-45, 0).surface, 'grass');
+    assert.equal(sampleFacilityTerrain(-102, 0).surface, 'grass');
 
     const centerWaterX = (WATER_BASIN.minX + WATER_BASIN.maxX) * 0.5;
     const centerWaterZ = (WATER_BASIN.minZ + WATER_BASIN.maxZ) * 0.5;
@@ -164,9 +175,9 @@ describe('Environment Core', () => {
     assert.equal(wSample.inWater, true);
     assert.ok(wSample.waterDepth > 0.5);
 
-    const cl = clampToFacilityBounds(120, -120);
+    const cl = clampToFacilityBounds(140, -140);
     assert.equal(cl.hitWall, true);
-    assert.ok(cl.x < 54 && cl.z > -46);
+    assert.ok(cl.x < FACILITY_BOUNDS.maxX && cl.z > FACILITY_BOUNDS.minZ);
   });
 });
 
@@ -385,3 +396,73 @@ describe('Dirt Bike Core', () => {
     assert.match(exitBike?.label ?? '', /Exit Bike/i);
   });
 });
+
+describe('4-Vehicle Fleet & Seat Anchors', () => {
+  it('spawns 4 independent vehicles with unique IDs, owners, and positions and resets cleanly', () => {
+    const camCar = makeVehicleState({ x: 99, z: -40 });
+    const fleet = createLabVehicleFleet();
+    assert.equal(Object.keys(FLEET_SPAWNS).length, 4);
+    assert.notEqual(fleet.camBike.id, fleet.marcusBike.id);
+    assert.equal(fleet.camBike.owner, 'cam');
+    assert.equal(fleet.marcusBike.owner, 'marcus');
+    assert.equal(fleet.marcusCar.owner, 'marcus');
+
+    // Damage & move Marcus's GT independently without affecting Cam's bike
+    fleet.marcusCar.x = 55;
+    applyVehicleZoneDamage(fleet.marcusCar.damage, 0, 1, 0, 16);
+    assert.ok(fleet.marcusCar.damage.totalDamagePct > 0);
+    assert.equal(fleet.camBike.x, FLEET_SPAWNS['bike-cam'].spawnX);
+
+    resetLabVehicleFleet(fleet, camCar);
+    assert.equal(camCar.x, FLEET_SPAWNS['car-cam'].spawnX);
+    assert.equal(fleet.marcusCar.x, FLEET_SPAWNS['car-marcus'].spawnX);
+    assert.equal(fleet.marcusCar.damage.totalDamagePct, 0);
+  });
+
+  it('computes distinct rotating driver and passenger anchors for both cars and dirt bikes', () => {
+    const car = makeVehicleState({ x: 10, z: 20, heading: Math.PI * 0.5 });
+    const drv = getCarSeatWorld(car, 'driver');
+    const pax = getCarSeatWorld(car, 'passenger');
+    assert.ok(Math.hypot(drv.x - pax.x, drv.z - pax.z) > 0.7, 'car driver and passenger seats are separated');
+
+    const bike = createDirtBike('bike-cam', 'cam', 4, 8, 0);
+    bike.leanAngle = 0.45;
+    const rider = getDirtBikeSeatWorld(bike, 'driver');
+    const pillion = getDirtBikeSeatWorld(bike, 'passenger');
+    assert.ok(rider.x > pillion.x + 0.4, 'driver saddle sits ahead of rear pillion seat');
+    assert.ok(pillion.y > bike.y + 0.5, 'pillion sits elevated on rear pad');
+    assert.ok(rider.roll > 0.3 && pillion.roll > 0.3, 'both riders lean with the bike');
+  });
+});
+
+describe('Hybrid Ragdoll & Expanded Proving Ground', () => {
+  it('prevents upward ragdoll floating, supports partial stumble, and checks soft landing mat', () => {
+    const [cam] = createInitialRoster();
+    triggerStumble(cam, 1, 0, 0.4);
+    assert.equal(cam.posture, 'stumble');
+    assert.equal(cam.isRagdoll, false);
+
+    triggerRagdoll(cam, 6, 12, 0, 0.8);
+    let maxPelvisY = 0;
+    for (let i = 0; i < 60; i++) {
+      stepCharacterPhysics(cam, { moveForward: 0, moveRight: 0, sprint: false, jump: false }, 0.04);
+      maxPelvisY = Math.max(maxPelvisY, cam.limbs[0].y);
+    }
+    assert.ok(maxPelvisY < 3.2, `ragdoll must not float upward, peaked at ${maxPelvisY}`);
+  });
+
+  it('samples expanded proving ground zones and crash lane barriers', () => {
+    assert.equal(sampleFacilityTerrain(0, (HIGH_SPEED_STRAIGHT.minZ + HIGH_SPEED_STRAIGHT.maxZ) * 0.5).surface, 'asphalt');
+    assert.equal(sampleFacilityTerrain(SKIDPAD.cx, SKIDPAD.cz).surface, 'asphalt');
+    assert.ok(sampleFacilityTerrain(0, 50).y > 1.5, 'south dirt mound has positive elevation');
+    assert.ok(sampleFacilityTerrain(85, 36).y > 2.5, 'big air jump ramp rises smoothly');
+    assert.equal(sampleFacilityTerrain(64, -10.5).y, 3.4, 'fall tower upper deck height');
+    assert.equal(sampleFacilityTerrain(64, -5).isSoftLanding, true, 'fall tower base has soft landing mat');
+    assert.ok(sampleFacilityTerrain(70, 18).y > 1.5, 'locomotion staircase climbs upward');
+
+    const panels = createDefaultFacilityPanels();
+    assert.ok(panels.some((p) => p.id.startsWith('crash-')), 'high-speed crash barriers exist');
+    assert.ok(panels.filter((p) => p.id.startsWith('range-')).length >= 5, 'expanded shooting range targets exist');
+  });
+});
+

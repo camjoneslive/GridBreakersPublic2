@@ -168,7 +168,7 @@ export function resolveVehicleCharacterCollisions(
     vehicle.vx -= nx * closing * massRatio * 1.1;
     vehicle.vz -= nz * closing * massRatio * 1.1;
 
-    if (closing > 1.8) {
+    if (closing > 1.8 && vehicle.speedAbs > 1.2) {
       const knockSpeed = Math.min(13.5, closing * (0.78 + vehicleMass / 5000));
       const ivx = nx * knockSpeed + vehicle.vx * 0.25;
       const ivz = nz * knockSpeed + vehicle.vz * 0.25;
@@ -179,8 +179,8 @@ export function resolveVehicleCharacterCollisions(
       applyVehicleZoneDamage(damage, vehicle.heading, nx, nz, closing * 0.5);
       impacts.push({ charId: ch.id, impactSpeed: closing, triggeredRagdoll: true });
     } else if (!ch.isRagdoll) {
-      ch.vx += nx * (closing + 1.2);
-      ch.vz += nz * (closing + 1.2);
+      ch.vx += nx * Math.min(1.5, closing + 0.5);
+      ch.vz += nz * Math.min(1.5, closing + 0.5);
     }
   }
   return impacts;

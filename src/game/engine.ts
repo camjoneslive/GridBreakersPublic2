@@ -537,7 +537,10 @@ export class GameEngine {
 
     if (this.shiftWorld) this.shiftWorld.group.visible = inShift;
     if (this.stuntWorld) this.stuntWorld.group.visible = inStunt;
-    if (this.realityLab) this.realityLab.group.visible = inLab;
+    if (this.realityLab) {
+      this.realityLab.group.visible = inLab;
+      if (!inLab) this.realityLab.detachOverlays();
+    }
     if (this.garageStage) this.garageStage.group.visible = inGarage;
 
     if (this.scene && this.scene.background instanceof THREE.Color && this.scene.fog instanceof THREE.FogExp2) {
@@ -801,6 +804,36 @@ export class GameEngine {
   public labReset(): void {
     if (!this.realityLab) return;
     this.realityLab.resetExperiment(this.vehicle);
+    this.emitSnapshot(true);
+  }
+
+  public labResetWalls(): void {
+    if (!this.realityLab) return;
+    this.realityLab.resetWalls();
+    this.emitSnapshot(true);
+  }
+
+  public labResetVehicles(): void {
+    if (!this.realityLab) return;
+    this.realityLab.resetVehicles(this.vehicle);
+    this.emitSnapshot(true);
+  }
+
+  public labResetNpcs(): void {
+    if (!this.realityLab) return;
+    this.realityLab.resetNpcs();
+    this.emitSnapshot(true);
+  }
+
+  public labResetProps(): void {
+    if (!this.realityLab) return;
+    this.realityLab.resetProps();
+    this.emitSnapshot(true);
+  }
+
+  public labToggleElenaCommand(): void {
+    if (!this.realityLab) return;
+    this.realityLab.toggleCompanionCommand();
     this.emitSnapshot(true);
   }
 
@@ -1112,7 +1145,7 @@ export class GameEngine {
             (this.input.isKeyDown('KeyS') || this.input.isKeyDown('ArrowDown') ? 1 : 0) +
             this.labVirtualMove.fwd;
 
-          if (lab.controllingVehicleKind === 'vx01' && !lab.recorder.paused && !lab.recorder.replaying) {
+          if (lab.activeVehicleId === 'car-cam' && !lab.recorder.paused && !lab.recorder.replaying) {
             const vt = sampleFacilityTerrain(this.vehicle.x, this.vehicle.z);
             const dmg = lab.vehicleDamage;
             const biasedSteer = inp.steer + dmg.steeringPullBias;
@@ -1167,6 +1200,12 @@ export class GameEngine {
             },
             () => this.audio.playImpact(0.18),
             (intensity) => this.audio.playImpact(intensity),
+            {
+              throttle: inp.throttle,
+              brake: inp.brake,
+              steer: inp.steer,
+              handbrake: inp.handbrake,
+            },
           );
         } else {
           // Flagship NIGHTFALL Velocity Circuit (Time Trial / Free Drive)
@@ -1232,7 +1271,7 @@ export class GameEngine {
 
       this.audio.update(
         this.vehicle,
-        this.mode !== GameMode.RealityLab || this.realityLab?.controllingVehicleKind === 'vx01',
+        this.mode !== GameMode.RealityLab || this.realityLab?.activeVehicleId === 'car-cam',
       );
     } else {
       this.accumulator = 0;

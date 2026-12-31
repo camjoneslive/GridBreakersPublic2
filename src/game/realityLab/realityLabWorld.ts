@@ -10,18 +10,23 @@ import {
   toggleCharacterWeapon,
   triggerCharacterReload,
   triggerRagdoll,
+  triggerStumble,
 } from './characterCore';
 import {
-  createDirtBike,
   DirtBikeInput,
   DirtBikeState,
+  getDirtBikeSeatWorld,
   resetDirtBike,
   stepDirtBikePhysics,
+  VehicleSeatAnchor,
 } from './dirtBikeCore';
 import {
+  clampToFacilityBounds,
   FACILITY_BOUNDS,
+  HIGH_SPEED_STRAIGHT,
   LAB_SURFACES,
   sampleFacilityTerrain,
+  SKIDPAD,
   WATER_BASIN,
 } from './environmentCore';
 import {
@@ -36,10 +41,18 @@ import {
   createFacilityInteractions,
   FacilityInteractions,
   findNearestInteraction,
+  FleetPromptCandidate,
   NearestInteraction,
   resetFacilityInteractions,
   stepFacilityInteractions,
 } from './interactionCore';
+import {
+  buildDetailedRifleRig,
+  createCarDamageOverlay,
+  createDirtBikeRig,
+  createLabParticleSystem,
+  createMarcusCarRig,
+} from './labRigs';
 import {
   applyMaterialImpact,
   createDebrisPool,
@@ -58,6 +71,15 @@ import {
   resolveVehicleCharacterCollisions,
   VehicleDamageState,
 } from './vehicleDamageCore';
+import {
+  createLabVehicleFleet,
+  FLEET_SPAWNS,
+  FleetVehicleId,
+  getCarSeatWorld,
+  LabVehicleFleet,
+  resetLabVehicleFleet,
+  SimpleCarState,
+} from './vehicleFleet';
 import { VehicleState } from '../types';
 
 function wrapAngle(angle: number): number {
@@ -77,15 +99,33 @@ export interface CharacterVisualRig {
   muzzleFlash?: THREE.Mesh;
   nameSprite?: THREE.Sprite;
   setFirstPerson: (fp: boolean) => void;
-  update: (char: CharacterState, elapsed: number) => void;
+  update: (char: CharacterState, elapsed: number, seatAnchor?: VehicleSeatAnchor | null) => void;
   dispose: () => void;
 }
 
 export type ActiveVehicleKind = 'none' | 'vx01' | 'dirtbike';
 
+export interface FleetSummaryItem {
+  id: FleetVehicleId;
+  label: string;
+  owner: 'cam' | 'marcus';
+  kind: 'car' | 'dirtbike';
+  damagePct: number;
+  occupiedBy: string | null;
+}
+
+export interface LabCarInput {
+  throttle: number;
+  brake: number;
+  steer: number;
+  handbrake?: boolean;
+}
+
 export interface RealityLabSnapshot {
   controllingVehicle: boolean;
   controllingVehicleKind: ActiveVehicleKind;
+  activeVehicleId: FleetVehicleId | null;
+  activeVehicleLabel: string | null;
   cameraFirstPerson: boolean;
   posture: CharacterState['posture'];
   surfaceLabel: string;
@@ -101,7 +141,12 @@ export interface RealityLabSnapshot {
   bikeLeanDeg: number;
   bikeFallen: boolean;
   activeNpcs: Array<{ id: string; name: string; role: CharacterRole; posture: string; status: string }>;
+  fleetSummary: FleetSummaryItem[];
+  elenaStatus: string;
+  elenaCommand: 'follow' | 'wait';
+  experimentLog: string[];
   vehicleDamagePct: number;
+  marcusCarDamagePct: number;
   paused: boolean;
   replaying: boolean;
   speedScale: number;
@@ -114,32 +159,32 @@ export interface RealityLabSnapshot {
 
 function makeLabelTexture(text: string, color: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 220;
-  c.height = 52;
+  c.width = 256;
+  c.height = 56;
   const ctx = c.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 220, 52);
-    ctx.fillStyle = 'rgba(10, 16, 24, 0.72)';
+    ctx.clearRect(0, 0, 256, 56);
+    ctx.fillStyle = 'rgba(10, 16, 24, 0.78)';
     const r = 10;
     ctx.beginPath();
     ctx.moveTo(r, 2);
-    ctx.lineTo(218 - r, 2);
-    ctx.quadraticCurveTo(218, 2, 218, 2 + r);
-    ctx.lineTo(218, 50 - r);
-    ctx.quadraticCurveTo(218, 50, 218 - r, 50);
-    ctx.lineTo(r, 50);
-    ctx.quadraticCurveTo(2, 50, 2, 50 - r);
+    ctx.lineTo(254 - r, 2);
+    ctx.quadraticCurveTo(254, 2, 254, 2 + r);
+    ctx.lineTo(254, 54 - r);
+    ctx.quadraticCurveTo(254, 54, 254 - r, 54);
+    ctx.lineTo(r, 54);
+    ctx.quadraticCurveTo(2, 54, 2, 54 - r);
     ctx.lineTo(2, 2 + r);
     ctx.quadraticCurveTo(2, 2, r, 2);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = color;
-    ctx.fillRect(10, 44, 200, 3);
+    ctx.fillRect(10, 48, 236, 3);
     ctx.fillStyle = '#f8fafc';
     ctx.font = '600 24px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 110, 24);
+    ctx.fillText(text, 128, 26);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -160,7 +205,7 @@ function makeConcreteGridTexture(): THREE.CanvasTexture {
       ctx.fillStyle = `rgb(${v},${v + 4},${v + 9})`;
       ctx.fillRect((i * 73) % 512, (i * 197) % 512, 2, 2);
     }
-    ctx.strokeStyle = 'rgba(42, 48, 56, 0.55)';
+    ctx.strokeStyle = 'rgba(42, 48, 56, 0.52)';
     ctx.lineWidth = 3;
     for (let p = 0; p <= 512; p += 128) {
       ctx.beginPath();
@@ -176,12 +221,12 @@ function makeConcreteGridTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(9, 8);
+  tex.repeat.set(18, 15);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function makeAsphaltGridTexture(): THREE.CanvasTexture {
+function makeAsphaltGridTexture(repeatX = 4, repeatY = 4): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
@@ -194,7 +239,7 @@ function makeAsphaltGridTexture(): THREE.CanvasTexture {
       ctx.fillStyle = `rgb(${v},${v + 4},${v + 9})`;
       ctx.fillRect((i * 89) % 512, (i * 163) % 512, 2, 2);
     }
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.16)';
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
     ctx.lineWidth = 2;
     for (let p = 0; p <= 512; p += 64) {
       ctx.beginPath();
@@ -206,9 +251,9 @@ function makeAsphaltGridTexture(): THREE.CanvasTexture {
       ctx.lineTo(512, p);
       ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.42)';
     ctx.lineWidth = 4;
-    ctx.setLineDash([18, 18]);
+    ctx.setLineDash([20, 18]);
     ctx.beginPath();
     ctx.moveTo(256, 0);
     ctx.lineTo(256, 512);
@@ -218,12 +263,12 @@ function makeAsphaltGridTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
+  tex.repeat.set(repeatX, repeatY);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function makeHazardStripeTexture(): THREE.CanvasTexture {
+function makeHazardStripeTexture(repeatX = 14): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 64;
@@ -245,13 +290,15 @@ function makeHazardStripeTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.repeat.set(14, 1);
+  tex.repeat.set(repeatX, 1);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
 /**
- * Shared articulated 3D character rig used identically by Cam and all 4 permanent NPCs.
+ * Shared layered procedural tactical humanoid rig used by Cam and all 4 NPCs.
+ * Supports standing, crouching, prone, car driving/passenger, dirt bike riding/pillion,
+ * partial stumble, and true 7-limb ragdoll rendering driven directly from `char.limbs`.
  * Facing +X in local frame (+Y up, +Z right).
  */
 export function createCharacterRig(role: CharacterRole, labelName: string): CharacterVisualRig {
@@ -271,47 +318,56 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
     mesh.receiveShadow = true;
     return mesh;
   };
+  const mkCyl = (rt: number, rb: number, h: number, segs: number, mat: THREE.Material) => {
+    const g = new THREE.CylinderGeometry(rt, rb, h, segs);
+    disposables.push(g);
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  };
 
-  // Distinct role-tailored silhouettes & clothing (Cam uses muscular army fatigues + beard + shades)
   const isCam = role === 'player';
   const isFemale = role === 'weapons' || role === 'companion';
-  const skinHex = role === 'engineer' ? 0x8d5b3e : role === 'companion' ? 0xd8a382 : role === 'weapons' ? 0xe0b294 : 0xd29c74;
+  const skinHex =
+    role === 'engineer' ? 0x8d5b3e :
+    role === 'companion' ? 0xd8a382 :
+    role === 'weapons' ? 0xe0b294 :
+    0xd29c74;
   const shirtHex =
-    isCam ? 0x4b5b3a : // olive army fatigues
-    role === 'driver' ? 0x1e293b : // dark racing jacket
-    role === 'weapons' ? 0x3f4752 : // tactical slate
-    role === 'companion' ? 0x3c4d3b : // fitted dark olive tactical
-    0x1e3a5f; // utility navy
+    isCam ? 0x4b5b3a :
+    role === 'driver' ? 0x1e293b :
+    role === 'weapons' ? 0x3f4752 :
+    role === 'companion' ? 0x3c4d3b :
+    0x1e3a5f;
   const pantsHex =
     isCam ? 0x424e33 :
     role === 'driver' ? 0x181c22 :
     role === 'companion' ? 0x22272c :
     0x2c343d;
   const accentHex =
-    isCam ? 0x272c22 : // dark tactical vest
-    role === 'driver' ? 0xf97316 : // orange racing stripe
-    role === 'weapons' ? 0x4f5a44 : // plate carrier
-    role === 'companion' ? 0x181c20 : // fitted belt/harness
-    0xfacc15; // hi-vis engineer harness
+    isCam ? 0x272c22 :
+    role === 'driver' ? 0xf97316 :
+    role === 'weapons' ? 0x4f5a44 :
+    role === 'companion' ? 0x1d2428 :
+    0xfacc15;
 
-  const skinMat = mkMat(skinHex, 0.64, 0.02);
-  const shirtMat = mkMat(shirtHex, 0.78, 0.04);
+  const skinMat = mkMat(skinHex, 0.62, 0.02);
+  const shirtMat = mkMat(shirtHex, 0.76, 0.04);
   const pantsMat = mkMat(pantsHex, 0.82, 0.04);
-  const accentMat = mkMat(accentHex, 0.62, 0.14);
-  const bootMat = mkMat(0x16181c, 0.56, 0.12);
+  const accentMat = mkMat(accentHex, 0.56, 0.16);
+  const gearMat = mkMat(0x1f2428, 0.64, 0.25);
+  const bootMat = mkMat(0x15181c, 0.54, 0.14);
+  const soleMat = mkMat(0x2d3238, 0.9, 0.02);
   const darkHairMat = mkMat(role === 'companion' ? 0x3b2416 : 0x211915, 0.85, 0.02);
   const glassesMat = mkMat(0x0b0f16, 0.14, 0.85);
 
-  const shoulderSpan = isCam ? 0.29 : isFemale ? 0.21 : 0.25;
-  const torsoW = isCam ? 0.3 : isFemale ? 0.22 : 0.27;
-  const torsoD = isCam ? 0.52 : isFemale ? 0.36 : 0.44;
+  const shoulderSpan = isCam ? 0.28 : isFemale ? 0.21 : 0.25;
+  const torsoW = isCam ? 0.29 : isFemale ? 0.21 : 0.26;
+  const torsoD = isCam ? 0.48 : isFemale ? 0.35 : 0.42;
   const heightScale = isCam ? 1.03 : isFemale ? 0.94 : 1.0;
 
-  const pelvis = new THREE.Group();
-  pelvis.position.y = 0.94 * heightScale;
-  root.add(pelvis);
-
-  // Grounded contact shadow disc so characters feel firmly planted on every surface
+  // Grounded contact shadow disc
   const shadowGeo = new THREE.CircleGeometry(0.42, 16);
   const shadowMat = new THREE.MeshBasicMaterial({
     color: 0x090d12,
@@ -325,142 +381,153 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
   contactShadow.position.y = 0.025;
   root.add(contactShadow);
 
-  const hipMesh = mkBox(torsoW * 0.9, 0.2, torsoD * 0.82, pantsMat);
-  pelvis.add(hipMesh);
+  const pelvis = new THREE.Group();
+  pelvis.position.y = 0.94 * heightScale;
+  root.add(pelvis);
+
+  const hipMesh = mkBox(torsoW * 0.88, 0.2, torsoD * 0.82, pantsMat);
+  const belt = mkBox(torsoW * 0.94, 0.065, torsoD * 0.88, gearMat);
+  belt.position.y = 0.06;
+  const holster = mkBox(0.08, 0.14, 0.055, gearMat);
+  holster.position.set(0.0, -0.04, torsoD * 0.45);
+  pelvis.add(hipMesh, belt, holster);
 
   const torso = new THREE.Group();
-  torso.position.y = 0.12;
+  torso.position.y = 0.11;
   pelvis.add(torso);
 
-  const chestMesh = mkBox(torsoW, 0.48, torsoD, shirtMat);
-  chestMesh.position.y = 0.24;
-  torso.add(chestMesh);
+  // Layered chest & tapered waist silhouette
+  const waistMesh = mkBox(torsoW * 0.82, 0.16, torsoD * 0.82, shirtMat);
+  waistMesh.position.y = 0.08;
+  const chestMesh = mkBox(torsoW, 0.34, torsoD, shirtMat);
+  chestMesh.position.y = 0.31;
+  const neck = mkCyl(0.058, 0.065, 0.12, 8, skinMat);
+  neck.position.y = 0.51;
+  torso.add(waistMesh, chestMesh, neck);
 
-  // Role tactical vest / harness
-  const vest = mkBox(torsoW + 0.05, 0.34, torsoD * 0.88, accentMat);
-  vest.position.y = 0.26;
-  torso.add(vest);
+  // Tactical plate carrier + front mag pouches + rear pack
+  const vest = mkBox(torsoW + 0.05, 0.31, torsoD * 0.84, accentMat);
+  vest.position.y = 0.29;
+  const pouchL = mkBox(0.045, 0.1, 0.075, gearMat);
+  pouchL.position.set(torsoW * 0.5 + 0.035, 0.21, -0.085);
+  const pouchC = pouchL.clone();
+  pouchC.position.z = 0;
+  const pouchR = pouchL.clone();
+  pouchR.position.z = 0.085;
+  const backPack = mkBox(0.085, 0.24, torsoD * 0.62, gearMat);
+  backPack.position.set(-(torsoW * 0.5 + 0.05), 0.3, 0);
+  torso.add(vest, pouchL, pouchC, pouchR, backPack);
 
-  // Head + facial identity features
+  // Sculpted head + identity features
   const head = new THREE.Group();
-  head.position.y = 0.54;
+  head.position.y = 0.56;
   torso.add(head);
 
-  const skull = mkBox(0.21, 0.24, 0.2, skinMat);
-  skull.position.y = 0.13;
-  head.add(skull);
+  const skull = mkCyl(0.098, 0.086, 0.23, 10, skinMat);
+  skull.scale.set(1.08, 1.0, 0.96);
+  skull.position.y = 0.12;
+  const nose = mkBox(0.035, 0.05, 0.028, skinMat);
+  nose.position.set(0.105, 0.12, 0);
+  head.add(skull, nose);
 
   if (isCam) {
-    // Cam: Full beard, dark sunglasses, army haircut
-    const beard = mkBox(0.11, 0.12, 0.2, darkHairMat);
-    beard.position.set(0.075, 0.06, 0);
-    const shades = mkBox(0.06, 0.055, 0.21, glassesMat);
-    shades.position.set(0.1, 0.155, 0);
-    const hair = mkBox(0.22, 0.07, 0.21, darkHairMat);
-    hair.position.set(-0.005, 0.255, 0);
+    const beard = mkBox(0.1, 0.11, 0.18, darkHairMat);
+    beard.position.set(0.068, 0.06, 0);
+    const shades = mkBox(0.055, 0.048, 0.19, glassesMat);
+    shades.position.set(0.095, 0.155, 0);
+    const hair = mkBox(0.21, 0.065, 0.195, darkHairMat);
+    hair.position.set(-0.008, 0.24, 0);
     head.add(beard, shades, hair);
   } else if (role === 'companion') {
-    // Elena: Athletic brunette tactical soldier with expressive hair & ponytail
-    const hairTop = mkBox(0.225, 0.09, 0.22, darkHairMat);
-    hairTop.position.set(-0.01, 0.245, 0);
-    const hairBack = mkBox(0.09, 0.24, 0.21, darkHairMat);
-    hairBack.position.set(-0.1, 0.13, 0);
-    const ponytail = mkBox(0.1, 0.24, 0.08, darkHairMat);
-    ponytail.position.set(-0.18, 0.08, 0);
-    ponytail.rotation.z = 0.22;
-    const eyes = mkBox(0.02, 0.03, 0.12, glassesMat);
-    eyes.position.set(0.102, 0.15, 0);
+    const hairTop = mkBox(0.21, 0.08, 0.2, darkHairMat);
+    hairTop.position.set(-0.01, 0.235, 0);
+    const hairBack = mkBox(0.085, 0.21, 0.19, darkHairMat);
+    hairBack.position.set(-0.095, 0.13, 0);
+    const ponytail = mkCyl(0.034, 0.024, 0.24, 8, darkHairMat);
+    ponytail.position.set(-0.16, 0.08, 0);
+    ponytail.rotation.z = 0.34;
+    const eyes = mkBox(0.02, 0.026, 0.11, glassesMat);
+    eyes.position.set(0.1, 0.15, 0);
     head.add(hairTop, hairBack, ponytail, eyes);
   } else if (role === 'weapons') {
-    // Maya: tactical headset + ponytail
-    const hair = mkBox(0.22, 0.08, 0.215, darkHairMat);
-    hair.position.set(-0.01, 0.245, 0);
-    const earCupL = mkBox(0.06, 0.08, 0.05, accentMat);
-    earCupL.position.set(0, 0.14, -0.115);
+    const hair = mkBox(0.205, 0.075, 0.195, darkHairMat);
+    hair.position.set(-0.01, 0.235, 0);
+    const earCupL = mkBox(0.055, 0.075, 0.048, accentMat);
+    earCupL.position.set(0, 0.14, -0.105);
     const earCupR = earCupL.clone();
-    earCupR.position.z = 0.115;
-    head.add(hair, earCupL, earCupR);
+    earCupR.position.z = 0.105;
+    const mic = mkBox(0.09, 0.016, 0.016, gearMat);
+    mic.position.set(0.07, 0.095, 0.09);
+    head.add(hair, earCupL, earCupR, mic);
   } else if (role === 'engineer') {
-    // Devon: Engineering safety hard hat
-    const helmetMat = mkMat(0xf8fafc, 0.28, 0.12);
-    const hat = mkBox(0.26, 0.11, 0.24, helmetMat);
-    hat.position.set(0.01, 0.255, 0);
-    const brim = mkBox(0.12, 0.025, 0.22, helmetMat);
-    brim.position.set(0.12, 0.21, 0);
+    const helmetMat = mkMat(0xf8fafc, 0.26, 0.12);
+    const hat = mkCyl(0.115, 0.125, 0.11, 10, helmetMat);
+    hat.position.set(0.0, 0.235, 0);
+    const brim = mkBox(0.12, 0.024, 0.21, helmetMat);
+    brim.position.set(0.11, 0.195, 0);
     head.add(hat, brim);
   } else {
-    // Marcus: trim hair + visor shades
-    const hair = mkBox(0.22, 0.075, 0.21, darkHairMat);
-    hair.position.set(-0.005, 0.255, 0);
-    const shades = mkBox(0.05, 0.05, 0.2, glassesMat);
-    shades.position.set(0.1, 0.15, 0);
+    const hair = mkBox(0.21, 0.068, 0.195, darkHairMat);
+    hair.position.set(-0.006, 0.24, 0);
+    const shades = mkBox(0.05, 0.046, 0.185, glassesMat);
+    shades.position.set(0.095, 0.15, 0);
     head.add(hair, shades);
   }
 
-  // Articulated Arms + Hands + Thumb/Fingers block
   const buildArm = (zSign: number): THREE.Group => {
     const pivot = new THREE.Group();
-    pivot.position.set(0, 0.44, zSign * shoulderSpan);
-    const upper = mkBox(isCam ? 0.14 : 0.11, 0.29, isCam ? 0.14 : 0.11, shirtMat);
+    pivot.position.set(0, 0.43, zSign * shoulderSpan);
+    const pauldron = mkBox(isCam ? 0.145 : 0.118, 0.09, isCam ? 0.145 : 0.118, accentMat);
+    pauldron.position.y = -0.02;
+    const upper = mkCyl(isCam ? 0.062 : 0.048, isCam ? 0.056 : 0.043, 0.26, 8, shirtMat);
     upper.position.y = -0.14;
-    const forearm = mkBox(isCam ? 0.12 : 0.095, 0.26, isCam ? 0.12 : 0.095, skinMat);
-    forearm.position.y = -0.38;
-    const hand = mkBox(0.085, 0.09, 0.07, skinMat);
-    hand.position.y = -0.53;
-    // Articulated fingers & thumb silhouette
-    const fingers = mkBox(0.065, 0.055, 0.062, skinMat);
-    fingers.position.set(0.015, -0.585, 0);
-    const thumb = mkBox(0.032, 0.045, 0.028, skinMat);
-    thumb.position.set(0.045, -0.54, -zSign * 0.038);
-    pivot.add(upper, forearm, hand, fingers, thumb);
+    const elbow = mkBox(isCam ? 0.11 : 0.085, 0.06, isCam ? 0.11 : 0.085, gearMat);
+    elbow.position.y = -0.265;
+    const forearm = mkCyl(isCam ? 0.054 : 0.042, isCam ? 0.046 : 0.036, 0.24, 8, skinMat);
+    forearm.position.y = -0.39;
+    const glove = mkBox(0.082, 0.082, 0.068, gearMat);
+    glove.position.y = -0.53;
+    const fingers = mkBox(0.064, 0.05, 0.06, skinMat);
+    fingers.position.set(0.014, -0.58, 0);
+    pivot.add(pauldron, upper, elbow, forearm, glove, fingers);
     torso.add(pivot);
     return pivot;
   };
   const lArm = buildArm(-1);
   const rArm = buildArm(1);
 
-  // Fictional test carbine rifle shared by Maya (weapons NPC) and Cam (when equipped)
   let weapon: THREE.Group | undefined;
   let muzzleFlash: THREE.Mesh | undefined;
   if (role === 'weapons' || role === 'player') {
-    weapon = new THREE.Group();
+    const built = buildDetailedRifleRig(accentMat, disposables);
+    weapon = built.group;
+    muzzleFlash = built.muzzleFlash;
     weapon.position.set(0.06, -0.44, -0.05);
     weapon.rotation.z = -Math.PI / 2;
-    const body = mkBox(0.76, 0.11, 0.07, mkMat(0x1f242b, 0.36, 0.65));
-    const barrel = mkBox(0.32, 0.045, 0.045, mkMat(0x475569, 0.28, 0.85));
-    barrel.position.set(0.5, 0.02, 0);
-    const mag = mkBox(0.08, 0.18, 0.048, accentMat);
-    mag.position.set(0.08, -0.11, 0);
-    const flashMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
-    disposables.push(flashMat);
-    const flashGeo = new THREE.SphereGeometry(0.11, 6, 6);
-    disposables.push(flashGeo);
-    muzzleFlash = new THREE.Mesh(flashGeo, flashMat);
-    muzzleFlash.position.set(0.68, 0.02, 0);
-    muzzleFlash.visible = false;
-    weapon.add(body, barrel, mag, muzzleFlash);
     weapon.visible = role === 'weapons';
     rArm.add(weapon);
   }
 
-  // Articulated Legs + Combat Boots
   const buildLeg = (zSign: number): THREE.Group => {
     const pivot = new THREE.Group();
-    pivot.position.set(0, -0.08, zSign * (isFemale ? 0.11 : 0.135));
-    const thigh = mkBox(0.16, 0.42 * heightScale, 0.15, pantsMat);
+    pivot.position.set(0, -0.08, zSign * (isFemale ? 0.105 : 0.13));
+    const thigh = mkCyl(isCam ? 0.08 : 0.066, isCam ? 0.072 : 0.058, 0.42 * heightScale, 8, pantsMat);
     thigh.position.y = -0.21 * heightScale;
-    const calf = mkBox(0.135, 0.36 * heightScale, 0.13, pantsMat);
-    calf.position.y = -0.56 * heightScale;
-    const boot = mkBox(0.26, 0.14, 0.135, bootMat);
+    const knee = mkBox(0.145, 0.085, 0.135, gearMat);
+    knee.position.set(0.015, -0.41 * heightScale, 0);
+    const calf = mkCyl(isCam ? 0.068 : 0.056, isCam ? 0.056 : 0.048, 0.36 * heightScale, 8, pantsMat);
+    calf.position.y = -0.58 * heightScale;
+    const boot = mkBox(0.26, 0.125, 0.13, bootMat);
     boot.position.set(0.055, -0.78 * heightScale, 0);
-    pivot.add(thigh, calf, boot);
+    const sole = mkBox(0.27, 0.035, 0.136, soleMat);
+    sole.position.set(0.055, -0.84 * heightScale, 0);
+    pivot.add(thigh, knee, calf, boot, sole);
     pelvis.add(pivot);
     return pivot;
   };
   const lLeg = buildLeg(-1);
   const rLeg = buildLeg(1);
 
-  // Subtle floating role tag for NPCs so player immediately distinguishes the 4 permanent testers
   let nameSprite: THREE.Sprite | undefined;
   if (!isCam) {
     const roleTagColor =
@@ -477,12 +544,37 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
     });
     disposables.push(sm);
     nameSprite = new THREE.Sprite(sm);
-    nameSprite.scale.set(0.84, 0.2, 1);
+    nameSprite.scale.set(0.88, 0.2, 1);
     nameSprite.position.set(0, 2.15, 0);
     root.add(nameSprite);
   }
 
   let firstPersonHidden = false;
+  const _tmpVec = new THREE.Vector3();
+
+  // Helper to aim an arm or leg pivot roughly toward a world-space ragdoll limb target
+  const orientLimbToward = (
+    pivot: THREE.Object3D,
+    fromWorld: { x: number; y: number; z: number },
+    toWorld: { x: number; y: number; z: number },
+    rootYaw: number,
+    defaultPitchZ: number,
+  ) => {
+    const dx = toWorld.x - fromWorld.x;
+    const dy = toWorld.y - fromWorld.y;
+    const dz = toWorld.z - fromWorld.z;
+    const cosY = Math.cos(rootYaw);
+    const sinY = Math.sin(rootYaw);
+    const lx = dx * cosY + dz * sinY;
+    const lz = -dx * sinY + dz * cosY;
+    const tiltZ = Math.atan2(lx, -dy);
+    const tiltX = Math.atan2(lz, Math.hypot(lx, dy) + 0.01);
+    pivot.rotation.set(
+      Math.max(-1.45, Math.min(1.45, tiltX * 0.9)),
+      0,
+      Math.max(-2.1, Math.min(2.1, tiltZ * 0.85 + defaultPitchZ * 0.15)),
+    );
+  };
 
   return {
     root,
@@ -501,33 +593,107 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
       firstPersonHidden = fp;
       head.visible = !fp;
       chestMesh.visible = !fp;
+      waistMesh.visible = !fp;
+      neck.visible = !fp;
       vest.visible = !fp;
+      pouchL.visible = !fp;
+      pouchC.visible = !fp;
+      pouchR.visible = !fp;
+      backPack.visible = !fp;
       hipMesh.visible = !fp;
+      belt.visible = !fp;
+      holster.visible = !fp;
       lLeg.visible = !fp;
       rLeg.visible = !fp;
-      // Arms & hands remain visible in first-person view!
     },
-    update: (char: CharacterState, elapsed: number) => {
-      root.visible = !char.inVehicle;
-      if (char.inVehicle) return;
+    update: (char: CharacterState, elapsed: number, seatAnchor?: VehicleSeatAnchor | null) => {
+      // NEVER hide characters when mounted in cars or on dirt bikes!
+      root.visible = true;
 
+      if (char.inVehicle && seatAnchor) {
+        contactShadow.visible = false;
+        root.position.set(seatAnchor.x, seatAnchor.y, seatAnchor.z);
+        root.rotation.set(seatAnchor.roll, -seatAnchor.yaw, seatAnchor.pitch);
+        pelvis.position.set(0, 0.06, 0);
+        head.rotation.set(0, 0, -seatAnchor.pitch * 0.4);
+        if (weapon) weapon.visible = false;
+        if (muzzleFlash) muzzleFlash.visible = false;
+
+        if (char.posture === 'riding_bike') {
+          // Leaning forward gripping handlebars, knees tucked over footpegs
+          torso.rotation.set(0, 0, -0.34);
+          lArm.rotation.set(-0.22, 0, 1.08);
+          rArm.rotation.set(0.22, 0, 1.08);
+          lLeg.rotation.set(-0.18, 0, 0.92);
+          rLeg.rotation.set(0.18, 0, 0.92);
+          if (nameSprite) nameSprite.position.set(0, 1.38, 0);
+        } else if (char.posture === 'passenger_bike') {
+          // Elena seated on rear pillion pad gripping Cam's waist/strap!
+          torso.rotation.set(0, 0, -0.30);
+          lArm.rotation.set(-0.14, 0, 0.96);
+          rArm.rotation.set(0.14, 0, 0.96);
+          lLeg.rotation.set(-0.22, 0, 0.88);
+          rLeg.rotation.set(0.22, 0, 0.88);
+          if (nameSprite) nameSprite.position.set(0, 1.34, 0);
+        } else if (char.posture === 'driving') {
+          // Seated inside car reaching toward steering wheel
+          torso.rotation.set(0, 0, 0.08);
+          lArm.rotation.set(-0.08, 0, 1.15);
+          rArm.rotation.set(0.08, 0, 1.15);
+          lLeg.rotation.set(0, 0, 1.25);
+          rLeg.rotation.set(0, 0, 1.25);
+          if (nameSprite) nameSprite.position.set(0, 1.32, 0);
+        } else {
+          // Passenger inside car
+          torso.rotation.set(0, 0, 0.12);
+          lArm.rotation.set(-0.1, 0, 0.72);
+          rArm.rotation.set(0.1, 0, 0.72);
+          lLeg.rotation.set(0, 0, 1.28);
+          rLeg.rotation.set(0, 0, 1.28);
+          if (nameSprite) nameSprite.position.set(0, 1.32, 0);
+        }
+        return;
+      }
+
+      contactShadow.visible = !char.isRagdoll;
       root.position.set(char.x, char.y, char.z);
       root.rotation.set(0, -char.yaw, 0);
 
       if (char.isRagdoll) {
-        // Collapse visual rig horizontally aligned with ragdoll pelvis/torso vector
+        // Real 7-limb ragdoll pose driven from simulated char.limbs world coordinates!
         const pel = char.limbs[0];
         const tor = char.limbs[1];
-        const dx = tor.x - pel.x;
-        const dz = tor.z - pel.z;
-        root.position.set(pel.x, pel.y - 0.14, pel.z);
-        root.rotation.set(0, -Math.atan2(dz, dx), -Math.PI * 0.44);
-        pelvis.position.y = 0.28;
-        lArm.rotation.set(0.3, 0, -0.8);
-        rArm.rotation.set(-0.3, 0, 0.9);
-        lLeg.rotation.set(0.2, 0, 0.35);
-        rLeg.rotation.set(-0.2, 0, -0.35);
-        if (nameSprite) nameSprite.position.set(0, 1.3, 0);
+        const hd = char.limbs[2];
+        const la = char.limbs[3];
+        const ra = char.limbs[4];
+        const ll = char.limbs[5];
+        const rl = char.limbs[6];
+
+        const tdx = tor.x - pel.x;
+        const tdy = tor.y - pel.y;
+        const tdz = tor.z - pel.z;
+        const bodyYaw = Math.atan2(tdz, tdx);
+        const horizLen = Math.hypot(tdx, tdz);
+        // Pitch from upright vertical (+Y) toward horizontal lie
+        const spineTilt = Math.atan2(horizLen, Math.max(-0.4, tdy));
+
+        const groundY = sampleFacilityTerrain(pel.x, pel.z).y;
+        root.position.set(pel.x, Math.max(groundY + 0.14, pel.y), pel.z);
+        root.rotation.set(0, -bodyYaw, 0);
+        pelvis.position.set(0, 0.04, 0);
+        torso.rotation.set(0, 0, -spineTilt * 0.92);
+
+        _tmpVec.set(hd.x - tor.x, hd.y - tor.y, hd.z - tor.z);
+        head.rotation.set(0, 0, Math.max(-0.9, Math.min(0.9, -_tmpVec.y * 0.8)));
+
+        orientLimbToward(lArm, tor, la, bodyYaw, -0.5);
+        orientLimbToward(rArm, tor, ra, bodyYaw, 0.5);
+        orientLimbToward(lLeg, pel, ll, bodyYaw, -0.15);
+        orientLimbToward(rLeg, pel, rl, bodyYaw, 0.15);
+
+        if (weapon) weapon.visible = false;
+        if (muzzleFlash) muzzleFlash.visible = false;
+        if (nameSprite) nameSprite.position.set(0, 1.15, 0);
         return;
       }
 
@@ -536,12 +702,31 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
       const crouchDrop = char.crouchLevel * 0.36;
       const isProne = char.crouchLevel >= 0.8;
       pelvis.position.y = (0.94 * heightScale) - crouchDrop;
+      pelvis.position.x = 0;
+      pelvis.position.z = 0;
+
+      if (char.posture === 'stumble') {
+        const leanMag = Math.min(1, char.stumbleTimer * 2.2) * 0.36;
+        torso.rotation.set(char.stumbleDirZ * leanMag * 0.5, 0, -char.stumbleDirX * leanMag);
+        lArm.rotation.set(-0.55, 0, 0.95);
+        rArm.rotation.set(0.55, 0, 0.85);
+        lLeg.rotation.set(0, 0, -0.22);
+        rLeg.rotation.set(0, 0, 0.28);
+        head.rotation.set(0, 0, -0.18);
+        return;
+      }
+
       torso.rotation.set(0, 0, isProne ? -Math.PI * 0.42 : -char.crouchLevel * 0.28);
 
-      const moving = char.posture === 'walk' || char.posture === 'jog' || char.posture === 'sprint' || char.posture === 'crouch' || char.posture === 'crawl';
+      const moving =
+        char.posture === 'walk' ||
+        char.posture === 'jog' ||
+        char.posture === 'sprint' ||
+        char.posture === 'crouch' ||
+        char.posture === 'crawl';
       const amp =
-        char.posture === 'sprint' ? 0.82 :
-        char.posture === 'jog' ? 0.62 :
+        char.posture === 'sprint' ? 0.84 :
+        char.posture === 'jog' ? 0.64 :
         char.posture === 'walk' ? 0.42 :
         moving ? 0.25 : 0;
 
@@ -592,10 +777,12 @@ export interface RealityLabSystem {
   debris: DebrisPiece[];
   interactions: FacilityInteractions;
   vehicleDamage: VehicleDamageState;
+  fleet: LabVehicleFleet;
   recorder: ExperimentRecorder;
   playerBike: DirtBikeState;
   controllingVehicle: boolean;
   controllingVehicleKind: ActiveVehicleKind;
+  activeVehicleId: FleetVehicleId | null;
   cameraFirstPerson: boolean;
   stepSimulation: (
     dt: number,
@@ -604,6 +791,7 @@ export interface RealityLabSystem {
     bikeInput: DirtBikeInput,
     onWeaponShot?: (x: number, y: number, z: number) => void,
     onImpactSound?: (intensity: number) => void,
+    carInput?: LabCarInput,
   ) => void;
   updateVisuals: (elapsedTime: number, vehicle: VehicleState, vehicleRoot?: THREE.Group) => void;
   updateCamera: (
@@ -620,97 +808,88 @@ export interface RealityLabSystem {
   setWeaponAiming: (active: boolean) => void;
   setWeaponFiring: (active: boolean) => void;
   reloadWeapon: () => boolean;
+  toggleCompanionCommand: () => 'follow' | 'wait';
+  resetWalls: () => void;
+  resetVehicles: (vehicle: VehicleState) => void;
+  resetNpcs: () => void;
+  resetProps: () => void;
   resetExperiment: (vehicle: VehicleState) => void;
+  detachOverlays: () => void;
   getSnapshot: (vehicle: VehicleState) => RealityLabSnapshot;
   dispose: () => void;
 }
 
-function createDirtBikeRig(disposables: Array<{ dispose: () => void }>) {
-  const root = new THREE.Group();
-  const body = new THREE.Group();
-  root.add(body);
+const MAYA_STATIONS: Array<[number, number, string]> = [
+  [23.5, -18, 'Station Alpha'],
+  [26.0, -12, 'Station Bravo'],
+  [28.0, -16, 'Station Charlie'],
+  [26.0, -6, 'Station Delta'],
+];
 
-  const mkMat = (color: number, roughness = 0.55, metalness = 0.25, opts?: THREE.MeshStandardMaterialParameters) => {
-    const m = new THREE.MeshStandardMaterial({ color, roughness, metalness, ...opts });
-    disposables.push(m);
-    return m;
-  };
-  const mkMesh = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0) => {
-    disposables.push(geo);
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    return m;
-  };
+function stepSimpleCarPhysics(car: SimpleCarState, inp: LabCarInput, dt: number): void {
+  const safeDt = Math.min(0.05, Math.max(0.001, dt));
+  const terr = sampleFacilityTerrain(car.x, car.z);
+  const dmg = car.damage;
+  const grip = Math.max(0.32, terr.spec.grip * dmg.gripMultiplier);
+  const cosH = Math.cos(car.heading);
+  const sinH = Math.sin(car.heading);
 
-  const orangeMat = mkMat(0xf97316, 0.36, 0.3);
-  const frameMat = mkMat(0x1f2937, 0.45, 0.72);
-  const seatMat = mkMat(0x111827, 0.85, 0.05);
-  const rubberMat = mkMat(0x15181c, 0.9, 0.05);
-  const rimMat = mkMat(0xd1d5db, 0.28, 0.82);
+  let fwd = car.vx * cosH + car.vz * sinH;
+  let lat = -car.vx * sinH + car.vz * cosH;
 
-  // Main chassis frame, tank, seat, exhaust (+X forward)
-  body.add(mkMesh(new THREE.BoxGeometry(1.15, 0.22, 0.24), frameMat, 0.02, 0.62, 0));
-  body.add(mkMesh(new THREE.BoxGeometry(0.46, 0.26, 0.3), orangeMat, 0.28, 0.86, 0));
-  body.add(mkMesh(new THREE.BoxGeometry(0.68, 0.14, 0.24), seatMat, -0.24, 0.88, 0));
-  body.add(mkMesh(new THREE.BoxGeometry(0.48, 0.12, 0.22), orangeMat, -0.62, 0.82, 0));
-  body.add(mkMesh(new THREE.CylinderGeometry(0.045, 0.045, 0.66, 8), rimMat, -0.46, 0.68, 0.17));
-  const muffler = body.children[body.children.length - 1];
-  muffler.rotation.z = Math.PI * 0.46;
+  const steerBias = Math.max(-1, Math.min(1, inp.steer + dmg.steeringPullBias));
+  car.steerAngle += (steerBias * 0.48 - car.steerAngle) * Math.min(1, safeDt * 12);
 
-  // Engine block
-  body.add(mkMesh(new THREE.BoxGeometry(0.42, 0.34, 0.28), rimMat, 0.08, 0.48, 0));
+  const maxSpeed = 42 * dmg.powerMultiplier;
+  let longAccel = 0;
+  if (inp.throttle > 0.01) {
+    longAccel += inp.throttle * 18.5 * grip * dmg.powerMultiplier * (1 - Math.min(0.65, Math.max(0, fwd) / maxSpeed * 0.65));
+  }
+  car.braking = inp.brake > 0.1 || Boolean(inp.handbrake);
+  if (inp.brake > 0.01) {
+    longAccel -= fwd > 0.5 ? inp.brake * 22 * grip : inp.brake * 8.5 * grip;
+  }
+  if (inp.handbrake) {
+    fwd *= Math.pow(0.28, safeDt);
+  }
 
-  // Rear wheel & swingarm
-  const rearWheel = new THREE.Group();
-  rearWheel.position.set(-0.74, 0.33, 0);
-  const rTire = mkMesh(new THREE.TorusGeometry(0.27, 0.075, 8, 18), rubberMat);
-  const rHub = mkMesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 10), rimMat);
-  rHub.rotation.x = Math.PI / 2;
-  rearWheel.add(rTire, rHub);
-  body.add(rearWheel);
+  fwd += longAccel * safeDt;
+  const drag = (0.35 + terr.spec.drag * 0.25) * (terr.inWater ? 2.2 : 1.0);
+  fwd -= fwd * drag * safeDt;
+  fwd = Math.max(-10, Math.min(maxSpeed, fwd));
 
-  // Steering fork pivot (+X front)
-  const forkPivot = new THREE.Group();
-  forkPivot.position.set(0.58, 0.88, 0);
-  body.add(forkPivot);
+  const latKill = Math.min(1, (inp.handbrake ? 2.6 : 7.5 + grip * 6.5) * safeDt);
+  lat *= 1 - latKill;
 
-  const forkL = mkMesh(new THREE.CylinderGeometry(0.032, 0.028, 0.64, 8), rimMat, 0.14, -0.26, -0.11);
-  forkL.rotation.z = -0.34;
-  const forkR = forkL.clone();
-  forkR.position.z = 0.11;
-  const handlebar = mkMesh(new THREE.CylinderGeometry(0.022, 0.022, 0.72, 8), frameMat, -0.02, 0.18, 0);
-  handlebar.rotation.x = Math.PI / 2;
-  const fender = mkMesh(new THREE.BoxGeometry(0.42, 0.06, 0.16), orangeMat, 0.26, -0.12, 0);
-  fender.rotation.z = -0.12;
-  const headlight = mkMesh(
-    new THREE.BoxGeometry(0.06, 0.12, 0.14),
-    mkMat(0xe0f2fe, 0.15, 0.1, { emissive: 0xbae6fd, emissiveIntensity: 1.5 }),
-    0.16,
-    0.04,
-    0,
-  );
-  forkPivot.add(forkL, forkR, handlebar, fender, headlight);
+  const turnRate = car.steerAngle * Math.min(1, Math.abs(fwd) / 3.0) * (fwd >= 0 ? 1 : -1) * 2.55;
+  car.heading += turnRate * safeDt;
 
-  const frontWheel = new THREE.Group();
-  frontWheel.position.set(0.24, -0.55, 0);
-  const fTire = mkMesh(new THREE.TorusGeometry(0.29, 0.062, 8, 18), rubberMat);
-  const fHub = mkMesh(new THREE.CylinderGeometry(0.075, 0.075, 0.12, 10), rimMat);
-  fHub.rotation.x = Math.PI / 2;
-  frontWheel.add(fTire, fHub);
-  forkPivot.add(frontWheel);
+  const nCos = Math.cos(car.heading);
+  const nSin = Math.sin(car.heading);
+  car.vx = nCos * fwd - nSin * lat;
+  car.vz = nSin * fwd + nCos * lat;
+  car.speed = fwd;
+  car.speedAbs = Math.hypot(car.vx, car.vz);
 
-  // Subtle grounded contact shadow disc
-  const shGeo = new THREE.CircleGeometry(0.75, 16);
-  const shMat = new THREE.MeshBasicMaterial({ color: 0x090d12, transparent: true, opacity: 0.34, depthWrite: false });
-  disposables.push(shGeo, shMat);
-  const shadow = new THREE.Mesh(shGeo, shMat);
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.025;
-  root.add(shadow);
+  car.x += car.vx * safeDt;
+  car.z += car.vz * safeDt;
+  const cl = clampToFacilityBounds(car.x, car.z, 2.5);
+  if (cl.hitWall) {
+    car.x = cl.x;
+    car.z = cl.z;
+    if (car.speedAbs > 3.2) {
+      applyVehicleZoneDamage(car.damage, car.heading, Math.cos(car.heading), Math.sin(car.heading), car.speedAbs * 0.65);
+    }
+    car.vx *= -0.28;
+    car.vz *= -0.28;
+  }
 
-  return { root, body, forkPivot, frontWheel, rearWheel };
+  car.y = sampleFacilityTerrain(car.x, car.z).y;
+  car.wheelSpin += (fwd / 0.34) * safeDt;
+  const tgtRoll = -car.steerAngle * Math.min(1, car.speedAbs / 18) * 0.08;
+  const tgtPitch = Math.max(-0.07, Math.min(0.07, longAccel * 0.004));
+  car.roll += (tgtRoll - car.roll) * Math.min(1, safeDt * 10);
+  car.pitch += (tgtPitch - car.pitch) * Math.min(1, safeDt * 10);
 }
 
 export function createRealityLabSystem(): RealityLabSystem {
@@ -722,21 +901,40 @@ export function createRealityLabSystem(): RealityLabSystem {
   const debris = createDebrisPool();
   const interactions = createFacilityInteractions();
   const vehicleDamage = createVehicleDamageState();
+  const fleet = createLabVehicleFleet();
   const recorder = createExperimentRecorder();
-  const playerBike = createDirtBike('bike-player', 'cam', 1.4, -0.6, -Math.PI * 0.5);
+  const experimentLog: string[] = ['Lab ready: 4 vehicles, 4 testers online'];
 
-  let controllingVehicleKind: ActiveVehicleKind = 'none';
+  const pushLog = (msg: string) => {
+    const clean = msg.trim();
+    if (!clean) return;
+    if (experimentLog[0] === clean) return;
+    experimentLog.unshift(clean);
+    if (experimentLog.length > 6) experimentLog.pop();
+  };
+
+  let activeVehicleId: FleetVehicleId | null = null;
   let cameraFirstPerson = false;
   let nearestPrompt: NearestInteraction | null = null;
   let vehicleLookYaw = 0;
   let vehicleLookPitch = 0;
   let weaponFiringHeld = false;
+  let smokeTimer = 0;
+  let marcusModeTimer = 0;
+  let marcusPrefersBike = false;
+  let lastElapsed = 0;
 
-  // Daylight Industrial Research Facility Lighting
-  const hemi = new THREE.HemisphereLight(0xcbe0f5, 0x45494f, 1.08);
-  hemi.position.set(0, 60, 0);
+  // Derived compatibility kind for existing HUD/TouchControls switching
+  const getVehicleKind = (): ActiveVehicleKind => {
+    if (!activeVehicleId) return 'none';
+    return activeVehicleId === 'bike-cam' || activeVehicleId === 'bike-marcus' ? 'dirtbike' : 'vx01';
+  };
+
+  // Daylight Industrial Proving Ground Lighting
+  const hemi = new THREE.HemisphereLight(0xcbe0f5, 0x45494f, 1.12);
+  hemi.position.set(0, 80, 0);
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.55);
-  sun.position.set(42, 68, 34);
+  sun.position.set(68, 96, 54);
   group.add(hemi, sun);
 
   const mkMat = (color: number, roughness = 0.85, metalness = 0.06, opts?: THREE.MeshStandardMaterialParameters) => {
@@ -763,71 +961,218 @@ export function createRealityLabSystem(): RealityLabSystem {
     return mesh;
   };
 
-  // Base concrete facility deck with expansion joint grid texture
+  // Expanded 240×190 concrete base deck
   const deckTex = makeConcreteGridTexture();
   disposables.push(deckTex);
-  const deckGeo = new THREE.PlaneGeometry(120, 102);
-  const deckMat = mkMat(0xffffff, 0.92, 0.04, { map: deckTex });
-  const deck = new THREE.Mesh(deckGeo, deckMat);
+  const deckGeo = new THREE.PlaneGeometry(240, 190);
+  const deck = new THREE.Mesh(deckGeo, mkMat(0xffffff, 0.92, 0.04, { map: deckTex }));
   deck.rotation.x = -Math.PI / 2;
   deck.position.y = -0.02;
   deck.receiveShadow = true;
   group.add(deck);
   disposables.push(deckGeo);
 
-  // Central Asphalt Vehicle Testing Arena + crisp metric grid & hazard trim
-  const asphaltTex = makeAsphaltGridTexture();
-  const hazardTex = makeHazardStripeTexture();
-  disposables.push(asphaltTex, hazardTex);
-  addBox(34, 0.04, 32, 3, 0.01, -2, mkMat(0xffffff, 0.72, 0.08, { map: asphaltTex }));
+  const asphaltTex = makeAsphaltGridTexture(4, 4);
+  const straightAsphaltTex = makeAsphaltGridTexture(16, 2);
+  const hazardTex = makeHazardStripeTexture(16);
+  const shortHazardTex = makeHazardStripeTexture(4);
+  disposables.push(asphaltTex, straightAsphaltTex, hazardTex, shortHazardTex);
   const stripeMat = mkMat(0xffffff, 0.55, 0.02, { map: hazardTex });
-  addBox(34, 0.05, 0.45, 3, 0.025, -18, stripeMat);
-  addBox(34, 0.05, 0.45, 3, 0.025, 14, stripeMat);
-  // Subtle bay floor line in front of the material panels
-  addBox(56, 0.04, 0.38, 0, 0.02, -23.5, stripeMat);
-
-  // Perimeter Industrial Walls, Accent Band & Steel Support Columns
+  const shortStripeMat = mkMat(0xffffff, 0.55, 0.02, { map: shortHazardTex });
   const wallMat = mkMat(0x525b68, 0.84, 0.14);
   const wallTrimMat = mkMat(0x38bdf8, 0.35, 0.4, { emissive: 0x0c4a6e, emissiveIntensity: 0.45 });
   const steelMat = mkMat(0x2d3540, 0.42, 0.72);
-  addBox(112, 8.5, 1.2, 0, 4.25, FACILITY_BOUNDS.minZ, wallMat);
-  addBox(112, 8.5, 1.2, 0, 4.25, FACILITY_BOUNDS.maxZ, wallMat);
-  addBox(1.2, 8.5, 94, FACILITY_BOUNDS.minX, 4.25, 0, wallMat);
-  addBox(1.2, 8.5, 94, FACILITY_BOUNDS.maxX, 4.25, 0, wallMat);
-  // Clean horizontal telemetry stripe along perimeter walls for depth
-  addBox(110, 0.22, 0.18, 0, 6.2, FACILITY_BOUNDS.minZ + 0.65, wallTrimMat);
-  addBox(110, 0.22, 0.18, 0, 6.2, FACILITY_BOUNDS.maxZ - 0.65, wallTrimMat);
-  // Repeating steel structural pilasters along north wall
-  for (let px = -46; px <= 46; px += 15.3) {
-    addBox(0.9, 8.6, 1.1, px, 4.3, FACILITY_BOUNDS.minZ + 0.75, steelMat);
+  const grassMat = mkMat(LAB_SURFACES.grass.color, 0.96, 0.0);
+
+  // Outer Grass Aprons
+  addBox(64, 0.03, 170, -78, -0.005, 0, grassMat);
+  addBox(34, 0.03, 170, 93, -0.005, 0, grassMat);
+  addBox(220, 0.03, 27, 0, -0.005, 71.5, grassMat);
+  addBox(220, 0.03, 17, 0, -0.005, -76.5, grassMat);
+
+  // High-Speed Proving Straight (North) + Braking Distance Markers
+  const hsW = HIGH_SPEED_STRAIGHT.maxX - HIGH_SPEED_STRAIGHT.minX;
+  const hsD = HIGH_SPEED_STRAIGHT.maxZ - HIGH_SPEED_STRAIGHT.minZ;
+  const hsCx = (HIGH_SPEED_STRAIGHT.minX + HIGH_SPEED_STRAIGHT.maxX) * 0.5;
+  const hsCz = (HIGH_SPEED_STRAIGHT.minZ + HIGH_SPEED_STRAIGHT.maxZ) * 0.5;
+  addBox(hsW, 0.04, hsD, hsCx, 0.01, hsCz, mkMat(0xffffff, 0.7, 0.08, { map: straightAsphaltTex }));
+  addBox(hsW, 0.05, 0.45, hsCx, 0.02, HIGH_SPEED_STRAIGHT.minZ, stripeMat);
+  addBox(hsW, 0.05, 0.45, hsCx, 0.02, HIGH_SPEED_STRAIGHT.maxZ, stripeMat);
+  for (const [mx, lbl] of [
+    [-50, '150m'],
+    [0, '100m'],
+    [50, '50m'],
+    [90, '0m'],
+  ] as Array<[number, string]>) {
+    addBox(0.28, 3.2, 0.28, mx, 1.6, HIGH_SPEED_STRAIGHT.minZ - 0.8, steelMat);
+    const bTex = makeLabelTexture(lbl, '#facc15');
+    disposables.push(bTex);
+    const bMat = new THREE.SpriteMaterial({ map: bTex, transparent: true });
+    disposables.push(bMat);
+    const spr = new THREE.Sprite(bMat);
+    spr.scale.set(4.4, 1.0, 1);
+    spr.position.set(mx, 3.7, HIGH_SPEED_STRAIGHT.minZ - 0.8);
+    group.add(spr);
   }
 
-  // Suspension & Off-Road 5-Surface Test Lanes (Mud, Sand, Rock washboards, Snow, Ice)
+  // West Skidpad Donut Circle with Concentric Painted Rings
+  const skidGeo = new THREE.CircleGeometry(SKIDPAD.radius, 40);
+  const skidMesh = new THREE.Mesh(skidGeo, mkMat(0x283039, 0.74, 0.06));
+  skidMesh.rotation.x = -Math.PI / 2;
+  skidMesh.position.set(SKIDPAD.cx, 0.012, SKIDPAD.cz);
+  skidMesh.receiveShadow = true;
+  group.add(skidMesh);
+  disposables.push(skidGeo);
+  for (const r of [8, 16, 23.4]) {
+    const ringGeo = new THREE.RingGeometry(r - 0.22, r + 0.22, 40);
+    const ringMat = mkMat(r > 20 ? 0xfacc15 : 0xe2e8f0, 0.6, 0.0);
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(SKIDPAD.cx, 0.022, SKIDPAD.cz);
+    group.add(ring);
+    disposables.push(ringGeo);
+  }
+
+  // Central Asphalt Vehicle Arena + 4-Vehicle Paddock Bay Lines
+  addBox(40, 0.04, 34, 4, 0.01, -1, mkMat(0xffffff, 0.72, 0.08, { map: asphaltTex }));
+  addBox(40, 0.05, 0.45, 4, 0.025, -18, stripeMat);
+  addBox(40, 0.05, 0.45, 4, 0.025, 16, stripeMat);
+  addBox(56, 0.04, 0.38, 0, 0.02, -23.5, stripeMat);
+  const bayMat = mkMat(0xe2e8f0, 0.65, 0.0);
+  for (const bx of [1.4, 6, 11.2, 15.5]) {
+    addBox(0.14, 0.05, 6.2, bx - 1.5, 0.024, 0, bayMat);
+    addBox(0.14, 0.05, 6.2, bx + 1.5, 0.024, 0, bayMat);
+  }
+
+  // Expanded Perimeter Walls + Steel Pilasters + Distant Industrial Skyline
+  const fW = FACILITY_BOUNDS.maxX - FACILITY_BOUNDS.minX;
+  const fD = FACILITY_BOUNDS.maxZ - FACILITY_BOUNDS.minZ;
+  addBox(fW + 2, 10, 1.4, 0, 5, FACILITY_BOUNDS.minZ, wallMat);
+  addBox(fW + 2, 10, 1.4, 0, 5, FACILITY_BOUNDS.maxZ, wallMat);
+  addBox(1.4, 10, fD + 2, FACILITY_BOUNDS.minX, 5, 0, wallMat);
+  addBox(1.4, 10, fD + 2, FACILITY_BOUNDS.maxX, 5, 0, wallMat);
+  addBox(fW, 0.28, 0.2, 0, 7.2, FACILITY_BOUNDS.minZ + 0.8, wallTrimMat);
+  addBox(fW, 0.28, 0.2, 0, 7.2, FACILITY_BOUNDS.maxZ - 0.8, wallTrimMat);
+  for (let px = -95; px <= 95; px += 19) {
+    addBox(1.0, 10.2, 1.2, px, 5.1, FACILITY_BOUNDS.minZ + 0.9, steelMat);
+    addBox(1.0, 10.2, 1.2, px, 5.1, FACILITY_BOUNDS.maxZ - 0.9, steelMat);
+  }
+  // Distant industrial skyline & gantry towers for scale/horizon storytelling
+  const skyMat = mkMat(0x3a4654, 0.94, 0.08);
+  const skyTrimMat = mkMat(0x4b5b6e, 0.88, 0.14);
+  const skyWinMat = mkMat(0x7aa2c4, 0.35, 0.25, { emissive: 0x1e3a5f, emissiveIntensity: 0.25 });
+  for (const [sx, sz, sw, sh, sd] of [
+    [-112, -142, 34, 24, 18],
+    [-46, -152, 42, 32, 20],
+    [22, -146, 36, 20, 16],
+    [88, -144, 40, 28, 18],
+    [152, -45, 22, 26, 34],
+    [154, 34, 24, 20, 28],
+    [-156, -20, 22, 30, 38],
+  ] as Array<[number, number, number, number, number]>) {
+    addBox(sw, sh, sd, sx, sh * 0.5, sz, skyMat);
+    addBox(sw + 1.2, 0.9, sd + 1.2, sx, sh + 0.45, sz, skyTrimMat);
+    addBox(sw * 0.82, 1.4, sd + 0.2, sx, sh * 0.72, sz, skyWinMat);
+  }
+
+  // Off-Road 5-Surface Test Lanes (Mud, Sand, Rock washboards, Snow, Ice)
   addBox(48, 0.06, 4, 20, 0.02, 22, mkMat(LAB_SURFACES.mud.color, 0.96, 0.0));
   addBox(48, 0.06, 4, 20, 0.02, 26, mkMat(LAB_SURFACES.sand.color, 0.94, 0.0));
   addBox(48, 0.06, 4, 20, 0.02, 30, mkMat(LAB_SURFACES.rock.color, 0.92, 0.06));
   addBox(48, 0.06, 4, 20, 0.02, 34, mkMat(LAB_SURFACES.snow.color, 0.78, 0.04));
   addBox(48, 0.06, 4, 20, 0.02, 38, mkMat(LAB_SURFACES.ice.color, 0.14, 0.25));
-  // Raised washboard speed bumps on Rock lane
   for (let bx = 2; bx <= 40; bx += 4.35) {
     addBox(1.1, 0.26, 3.6, bx, 0.13, 30, mkMat(0x525254, 0.9, 0.05));
   }
 
+  // South Dirt / Gravel Mounds Course matching sampleFacilityTerrain heightfield
+  addBox(84, 0.04, 12, 6, 0.01, 50, mkMat(LAB_SURFACES.gravel.color, 0.96, 0.0));
+  for (const [mx, mz, mr, mh, col] of [
+    [-20, 50, 7.2, 1.65, LAB_SURFACES.gravel.color],
+    [0, 50, 8.2, 2.1, LAB_SURFACES.mud.color],
+    [24, 50, 7.8, 1.85, LAB_SURFACES.mud.color],
+  ] as Array<[number, number, number, number, number]>) {
+    const cg = new THREE.ConeGeometry(mr, mh, 18);
+    disposables.push(cg);
+    const cm = new THREE.Mesh(cg, mkMat(col, 0.96, 0.0));
+    cm.position.set(mx, mh * 0.5, mz);
+    cm.receiveShadow = true;
+    cm.castShadow = true;
+    group.add(cm);
+  }
+  // SW Gravel & Sand Rally Run
+  addBox(46, 0.04, 10, -67, 0.015, 43, mkMat(LAB_SURFACES.gravel.color, 0.96, 0.0));
+  addBox(46, 0.04, 10, -67, 0.015, 53, mkMat(LAB_SURFACES.sand.color, 0.96, 0.0));
+
+  // Triple Jump Ramps (aimed along +X) with hazard edges
+  const addJumpRamp = (rx: number, rz: number, len: number, wid: number, height: number) => {
+    const rGeo = new THREE.BoxGeometry(Math.hypot(len, height), 0.36, wid);
+    disposables.push(rGeo);
+    const rm = new THREE.Mesh(rGeo, mkMat(0x64748b, 0.65, 0.14));
+    rm.position.set(rx + len * 0.5, height * 0.5 - 0.12, rz);
+    rm.rotation.z = Math.atan2(height, len);
+    rm.receiveShadow = true;
+    rm.castShadow = true;
+    group.add(rm);
+    const edge = addBox(0.45, 0.42, wid + 0.1, rx + len, height - 0.18, rz, shortStripeMat);
+    edge.castShadow = false;
+  };
+  addJumpRamp(48, 36, 9, 4.5, 1.55);
+  addJumpRamp(60, 36, 11, 5.2, 2.65);
+  addJumpRamp(74, 36, 13, 6.0, 3.85);
+
+  // NW High-Speed Crash Test Downhill Slope
+  const downGeo = new THREE.BoxGeometry(28.3, 0.5, 10);
+  disposables.push(downGeo);
+  const downRamp = new THREE.Mesh(downGeo, mkMat(0x475569, 0.72, 0.14));
+  downRamp.position.set(-74, 2.0, -37);
+  downRamp.rotation.z = -Math.atan2(4.2, 28);
+  downRamp.receiveShadow = true;
+  downRamp.castShadow = true;
+  group.add(downRamp);
+
   // Rollover & Stability Wedge Ramp
   const wedgeGeo = new THREE.BoxGeometry(14, 0.4, 7);
+  disposables.push(wedgeGeo);
   const wedge = new THREE.Mesh(wedgeGeo, mkMat(0x3a424d, 0.65, 0.18));
   wedge.position.set(-29, 0.72, -4.5);
   wedge.rotation.z = 0.1;
   wedge.rotation.x = 0.09;
   group.add(wedge);
-  disposables.push(wedgeGeo);
 
-  // Inspection Garage Structure + Framed Retracting Roll-up Doors (never float mid-air!)
+  // Observation Control Tower Deck + Ramp + Glass Railing
+  addBox(12, 1.4, 14, 46, 0.7, 9, mkMat(0x7c848d, 0.85, 0.08));
+  const obsRampGeo = new THREE.BoxGeometry(4.3, 0.25, 14);
+  disposables.push(obsRampGeo);
+  const obsRamp = new THREE.Mesh(obsRampGeo, mkMat(0x64748b, 0.82, 0.08));
+  obsRamp.position.set(38, 0.68, 9);
+  obsRamp.rotation.z = Math.atan2(1.4, 4);
+  group.add(obsRamp);
+  addBox(12, 1.1, 0.14, 46, 1.95, 2.1, mkMat(0x9bd7f2, 0.1, 0.2, { transparent: true, opacity: 0.45 }));
+
+  // Fall / Recovery Tower (2 elevated decks + bright blue soft landing foam mat!)
+  addBox(12, 1.8, 5, 64, 0.9, -15.5, mkMat(0x6b7280, 0.85, 0.1));
+  addBox(12, 3.4, 5, 64, 1.7, -10.5, mkMat(0x525b68, 0.82, 0.12));
+  addBox(12, 0.5, 6, 64, 0.25, -5, mkMat(0x0284c7, 0.88, 0.02));
+  const matTex = makeLabelTexture('SOFT MAT', '#38bdf8');
+  disposables.push(matTex);
+  const matSpr = new THREE.Sprite(new THREE.SpriteMaterial({ map: matTex, transparent: true }));
+  disposables.push(matSpr.material);
+  matSpr.scale.set(3.2, 0.72, 1);
+  matSpr.position.set(64, 1.2, -5);
+  group.add(matSpr);
+
+  // Locomotion Staircase (8 steps)
+  for (let s = 0; s < 8; s++) {
+    const h = (s + 1) * 0.28;
+    addBox(2.0, h, 8, 57 + s * 2.0, h * 0.5, 18, mkMat(0x7c848d, 0.86, 0.08));
+  }
+
+  // Inspection Garage Structure + Framed Retracting Roll-up Doors
   addBox(16, 6.2, 12, -34, 3.1, -30, mkMat(0x3d4652, 0.78, 0.22));
   addBox(16.6, 0.5, 13.0, -34, 6.4, -30, steelMat);
   const doorMeshes = new Map<string, THREE.Mesh>();
   for (const d of interactions.doors) {
-    // Steel portal columns & overhead housing box enclosing the retracted shutter
     addBox(0.55, 4.7, 0.55, d.x - 3.65, 2.35, d.z, steelMat);
     addBox(0.55, 4.7, 0.55, d.x + 3.65, 2.35, d.z, steelMat);
     addBox(7.9, 0.65, 0.75, d.x, 4.75, d.z, steelMat);
@@ -835,11 +1180,7 @@ export function createRealityLabSystem(): RealityLabSystem {
     doorMeshes.set(d.id, dm);
   }
 
-  // Elevated Glass Observation Platform
-  addBox(12, 1.2, 12, 44, 0.6, 8, mkMat(0x7c848d, 0.85, 0.08));
-  addBox(12, 1.1, 0.14, 44, 1.75, 2.1, mkMat(0x9bd7f2, 0.1, 0.2, { transparent: true, opacity: 0.45 }));
-
-  // Water Testing Basin (translucent shimmering surface + foam curb)
+  // Water Testing Basin
   const wW = WATER_BASIN.maxX - WATER_BASIN.minX;
   const wD = WATER_BASIN.maxZ - WATER_BASIN.minZ;
   const wCx = (WATER_BASIN.minX + WATER_BASIN.maxX) * 0.5;
@@ -849,8 +1190,10 @@ export function createRealityLabSystem(): RealityLabSystem {
   addBox(0.8, 0.48, wD, WATER_BASIN.minX - 0.4, 0.24, wCz, steelMat);
   addBox(0.8, 0.48, wD, WATER_BASIN.maxX + 0.4, 0.24, wCz, steelMat);
   const waterGeo = new THREE.PlaneGeometry(wW, wD, 16, 12);
-  const waterMat = mkMat(0x0ea5e9, 0.1, 0.35, { transparent: true, opacity: 0.64 });
-  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+  const waterMesh = new THREE.Mesh(
+    waterGeo,
+    mkMat(0x0ea5e9, 0.1, 0.35, { transparent: true, opacity: 0.64 }),
+  );
   waterMesh.rotation.x = -Math.PI / 2;
   waterMesh.position.set(wCx, WATER_BASIN.surfaceY, wCz);
   group.add(waterMesh);
@@ -861,15 +1204,17 @@ export function createRealityLabSystem(): RealityLabSystem {
   for (const sw of interactions.switches) {
     addBox(0.45, 1.2, 0.45, sw.x, 0.6, sw.z, steelMat);
     const orbGeo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
-    const orbMat = mkMat(sw.active ? 0x22c55e : 0xf59e0b, 0.25, 0.2, {
-      emissive: sw.active ? 0x22c55e : 0xf59e0b,
-      emissiveIntensity: 1.4,
-    });
-    const orb = new THREE.Mesh(orbGeo, orbMat);
+    disposables.push(orbGeo);
+    const orb = new THREE.Mesh(
+      orbGeo,
+      mkMat(sw.active ? 0x22c55e : 0xf59e0b, 0.25, 0.2, {
+        emissive: sw.active ? 0x22c55e : 0xf59e0b,
+        emissiveIntensity: 1.4,
+      }),
+    );
     orb.position.set(sw.x, 1.38, sw.z);
     group.add(orb);
     switchMeshes.set(sw.id, orb);
-    disposables.push(orbGeo);
   }
 
   // Interactive Physics Props
@@ -877,41 +1222,37 @@ export function createRealityLabSystem(): RealityLabSystem {
   for (const p of interactions.props) {
     const spec = MATTER_SPECS[p.material];
     const geo = new THREE.BoxGeometry(p.size, p.size, p.size);
-    const mat = mkMat(spec.color, spec.roughness, spec.metalness);
-    const mesh = new THREE.Mesh(geo, mat);
+    disposables.push(geo);
+    const mesh = new THREE.Mesh(geo, mkMat(spec.color, spec.roughness, spec.metalness));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
     propMeshes.set(p.id, mesh);
-    disposables.push(geo);
   }
 
-  // Destructible Material Panels (12-material specs + load-bearing beam + shooting range targets)
+  // Destructible Material Panels (material bay + shooting range + crash lane barriers)
   const panelMeshes = new Map<string, THREE.Mesh>();
   for (const p of panels) {
     const spec = MATTER_SPECS[p.material];
     const geo = new THREE.BoxGeometry(p.w, p.h, p.d);
-    const mat = mkMat(spec.color, spec.roughness, spec.metalness, {
-      transparent: spec.opacity !== undefined,
-      opacity: spec.opacity ?? 1,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
+    disposables.push(geo);
+    const mesh = new THREE.Mesh(
+      geo,
+      mkMat(spec.color, spec.roughness, spec.metalness, {
+        transparent: spec.opacity !== undefined,
+        opacity: spec.opacity ?? 1,
+      }),
+    );
     mesh.position.set(p.x, p.y, p.z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
     panelMeshes.set(p.id, mesh);
-    disposables.push(geo);
 
-    // Small crisp base label plaque in front of the main material test bay row
     if (p.id.startsWith('mat-')) {
       const plaqueTex = makeLabelTexture(spec.name.toUpperCase(), '#38bdf8');
       disposables.push(plaqueTex);
-      const plaqueMat = new THREE.SpriteMaterial({
-        map: plaqueTex,
-        transparent: true,
-        depthTest: true,
-      });
+      const plaqueMat = new THREE.SpriteMaterial({ map: plaqueTex, transparent: true, depthTest: true });
       disposables.push(plaqueMat);
       const plaque = new THREE.Sprite(plaqueMat);
       plaque.scale.set(2.35, 0.56, 1);
@@ -920,17 +1261,20 @@ export function createRealityLabSystem(): RealityLabSystem {
     }
   }
 
-  // Pooled Instanced Debris Mesh
+  // Pooled Instanced Debris Mesh + Pooled Particle VFX System
   const debrisGeo = new THREE.BoxGeometry(1, 1, 1);
-  const debrisMat = mkMat(0xd6d3d1, 0.72, 0.14);
-  const debrisMesh = new THREE.InstancedMesh(debrisGeo, debrisMat, debris.length);
+  const debrisMesh = new THREE.InstancedMesh(debrisGeo, mkMat(0xd6d3d1, 0.72, 0.14), debris.length);
   debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   group.add(debrisMesh);
   disposables.push(debrisGeo);
+
+  const particles = createLabParticleSystem(180, disposables);
+  group.add(particles.mesh);
+
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
 
-  // Shared Character Visual Rigs for Cam + all 4 permanent NPCs
+  // Shared Articulated Character Rigs
   const charRigs = new Map<string, CharacterVisualRig>();
   for (const ch of roster) {
     const rig = createCharacterRig(ch.role, ch.name);
@@ -938,11 +1282,57 @@ export function createRealityLabSystem(): RealityLabSystem {
     group.add(rig.root);
   }
 
-  // Player Dirt Bike 3D Rig (independent two-wheel vehicle!)
-  const playerBikeRig = createDirtBikeRig(disposables);
-  group.add(playerBikeRig.root);
+  // Fleet 3D Vehicle Rigs (Cam's VX-01 overlay attached lazily onto shared vehicleRoot!)
+  const camBikeRig = createDirtBikeRig(FLEET_SPAWNS['bike-cam'].primaryColor, disposables);
+  const marcusBikeRig = createDirtBikeRig(FLEET_SPAWNS['bike-marcus'].primaryColor, disposables);
+  const marcusCarRig = createMarcusCarRig(disposables);
+  const vx01DamageOverlay = createCarDamageOverlay(disposables);
+  group.add(camBikeRig.root, marcusBikeRig.root, marcusCarRig.root);
+
+  let attachedVehicleRoot: THREE.Group | null = null;
 
   const getCam = () => roster[0];
+  const getMarcus = () => roster.find((r) => r.role === 'driver');
+  const getElena = () => roster.find((r) => r.role === 'companion');
+
+  const getFleetAnchor = (
+    id: FleetVehicleId | null,
+    seat: 'driver' | 'passenger',
+    camCar: VehicleState,
+  ): VehicleSeatAnchor | null => {
+    if (!id) return null;
+    if (id === 'car-cam') return getCarSeatWorld(camCar, seat);
+    if (id === 'car-marcus') return getCarSeatWorld(fleet.marcusCar, seat);
+    if (id === 'bike-cam') return getDirtBikeSeatWorld(fleet.camBike, seat);
+    if (id === 'bike-marcus') return getDirtBikeSeatWorld(fleet.marcusBike, seat);
+    return null;
+  };
+
+  const getVehicleCenter = (id: FleetVehicleId, camCar: VehicleState) => {
+    if (id === 'car-cam') return { x: camCar.x, y: camCar.y, z: camCar.z, heading: camCar.heading, kind: 'car' as const };
+    if (id === 'car-marcus') return { x: fleet.marcusCar.x, y: fleet.marcusCar.y, z: fleet.marcusCar.z, heading: fleet.marcusCar.heading, kind: 'car' as const };
+    if (id === 'bike-cam') return { x: fleet.camBike.x, y: fleet.camBike.y, z: fleet.camBike.z, heading: fleet.camBike.heading, kind: 'dirtbike' as const };
+    return { x: fleet.marcusBike.x, y: fleet.marcusBike.y, z: fleet.marcusBike.z, heading: fleet.marcusBike.heading, kind: 'dirtbike' as const };
+  };
+
+  const spawnTracerAndPuff = (
+    sx: number, sy: number, sz: number,
+    tx: number, ty: number, tz: number,
+    puffColor: number,
+  ) => {
+    const dx = tx - sx;
+    const dy = ty - sy;
+    const dz = tz - sz;
+    const dist = Math.hypot(dx, dy, dz) || 1;
+    for (let i = 1; i <= 3; i++) {
+      const t = i / 4;
+      particles.spawn(sx + dx * t, sy + dy * t, sz + dz * t, (dx / dist) * 6, 0, (dz / dist) * 6, 0xfef08a, 0.08, 0.08, 0, 0);
+    }
+    for (let i = 0; i < 4; i++) {
+      const ang = i * 1.57 + lastElapsed;
+      particles.spawn(tx, ty, tz, Math.cos(ang) * 2.2, 1.4 + (i % 2), Math.sin(ang) * 2.2, puffColor, 0.16, 0.38, 6, 0.5);
+    }
+  };
 
   const fireCamWeapon = (onWeaponShot?: (x: number, y: number, z: number) => void) => {
     const cam = getCam();
@@ -963,7 +1353,7 @@ export function createRealityLabSystem(): RealityLabSystem {
     const eyeY = cam.y + 1.5 - cam.crouchLevel * 0.55;
 
     let bestPanel: StructuralPanel | null = null;
-    let bestDist = 48;
+    let bestDist = 52;
     for (let i = 0; i < panels.length; i++) {
       const p = panels[i];
       if (p.broken) continue;
@@ -985,13 +1375,19 @@ export function createRealityLabSystem(): RealityLabSystem {
 
     if (bestPanel) {
       const res = applyMaterialImpact(panels, bestPanel, 34, dirX, dirZ, 'cam-carbine', debris);
+      spawnTracerAndPuff(cam.x + dirX * 0.9, eyeY - 0.1, cam.z + dirZ * 0.9, bestPanel.x, bestPanel.y, bestPanel.z, MATTER_SPECS[bestPanel.material].color);
       recorder.metrics.collisionEvents += 1;
       if (res.broke) {
         recorder.metrics.structuralFailures += 1 + res.collapsedNeighbors;
+        pushLog(`Cam broke ${MATTER_SPECS[bestPanel.material].name} panel`);
       }
       onWeaponShot?.(bestPanel.x, bestPanel.y, bestPanel.z);
     } else {
-      onWeaponShot?.(cam.x + dirX * 14, eyeY + dirY * 14, cam.z + dirZ * 14);
+      const ex = cam.x + dirX * 16;
+      const ey = eyeY + dirY * 16;
+      const ez = cam.z + dirZ * 16;
+      spawnTracerAndPuff(cam.x + dirX * 0.9, eyeY - 0.1, cam.z + dirZ * 0.9, ex, ey, ez, 0xcbd5e1);
+      onWeaponShot?.(ex, ey, ez);
     }
 
     if (cam.ammo <= 0) {
@@ -1002,38 +1398,105 @@ export function createRealityLabSystem(): RealityLabSystem {
   const stepNpcBrain = (
     npc: CharacterState,
     cam: CharacterState,
-    vehicle: VehicleState,
+    camCar: VehicleState,
     dt: number,
     onWeaponShot?: (x: number, y: number, z: number) => void,
   ): CharacterMoveInput => {
     const input: CharacterMoveInput = { moveForward: 0, moveRight: 0, sprint: false, jump: false };
     if (npc.isRagdoll || npc.recoveryTimer > 0) return input;
 
+    // ─── ELENA: Reliable Car + Dirt Bike Pillion Companion ───
     if (npc.role === 'companion') {
-      // Elena: Follows Cam naturally, catches up when behind, rides passenger inside VX-01 car!
-      if (controllingVehicleKind === 'vx01') {
-        npc.inVehicle = true;
-        npc.vehicleSeat = 'passenger';
-        npc.statusText = 'Riding with Cam';
-        npc.x = vehicle.x;
-        npc.z = vehicle.z;
-        npc.y = vehicle.y;
+      if (npc.companionCommand === 'wait' && !activeVehicleId) {
+        npc.inVehicle = false;
+        npc.occupiedVehicleId = null;
+        npc.vehicleSeat = 'none';
+        npc.companionState = 'waiting';
+        npc.statusText = 'Waiting Here';
         return input;
       }
-      if (npc.inVehicle) {
+
+      if (activeVehicleId && npc.companionCommand === 'follow') {
+        const veh = getVehicleCenter(activeVehicleId, camCar);
+        const isBike = veh.kind === 'dirtbike';
+        const seatAnchor = getFleetAnchor(activeVehicleId, 'passenger', camCar)!;
+        const sideX = seatAnchor.x - Math.sin(veh.heading) * (isBike ? 0.9 : 1.3);
+        const sideZ = seatAnchor.z + Math.cos(veh.heading) * (isBike ? 0.9 : 1.3);
+        const dist = Math.hypot(sideX - npc.x, sideZ - npc.z);
+
+        if (npc.occupiedVehicleId === activeVehicleId && npc.inVehicle) {
+          npc.companionState = isBike ? 'riding_bike' : 'riding_car';
+          npc.posture = isBike ? 'passenger_bike' : 'passenger';
+          npc.x = seatAnchor.x;
+          npc.y = seatAnchor.y;
+          npc.z = seatAnchor.z;
+          npc.yaw = seatAnchor.yaw;
+          npc.statusText = isBike ? 'Riding Pillion' : 'Passenger in Car';
+          return input;
+        }
+
+        if (npc.companionState === 'boarding') {
+          npc.boardingTimer -= dt;
+          npc.posture = 'boarding';
+          npc.statusText = isBike ? 'Mounting Pillion' : 'Boarding Car';
+          npc.x += (seatAnchor.x - npc.x) * Math.min(1, dt * 8);
+          npc.z += (seatAnchor.z - npc.z) * Math.min(1, dt * 8);
+          if (npc.boardingTimer <= 0) {
+            npc.inVehicle = true;
+            npc.occupiedVehicleId = activeVehicleId;
+            npc.vehicleSeat = 'passenger';
+            npc.companionState = isBike ? 'riding_bike' : 'riding_car';
+            pushLog(`Elena boarded ${FLEET_SPAWNS[activeVehicleId].label}`);
+          }
+          return input;
+        }
+
+        // Approaching vehicle — jog/sprint cleanly and never freeze if Cam pulls away!
         npc.inVehicle = false;
-        npc.vehicleSeat = 'none';
-        npc.x = vehicle.x - Math.sin(vehicle.heading) * 2.2;
-        npc.z = vehicle.z + Math.cos(vehicle.heading) * 2.2;
+        npc.occupiedVehicleId = null;
+        npc.companionState = isBike ? 'approaching_bike' : 'approaching_car';
+        npc.yaw = Math.atan2(sideZ - npc.z, sideX - npc.x);
+        input.moveForward = 1;
+        input.sprint = dist > 4.2;
+        if (dist > 16) {
+          // Catch-up boost so Elena stays engaged when Cam speeds away immediately
+          npc.x += Math.cos(npc.yaw) * 14 * dt;
+          npc.z += Math.sin(npc.yaw) * 14 * dt;
+        }
+        npc.statusText = isBike ? 'Running to Bike' : 'Running to Car';
+        if (dist < 2.2) {
+          npc.companionState = 'boarding';
+          npc.boardingTimer = 0.42;
+        }
+        return input;
       }
+
+      // Dismount safely when Cam exits vehicle
+      if (npc.inVehicle) {
+        const prevVeh = npc.occupiedVehicleId as FleetVehicleId | null;
+        npc.inVehicle = false;
+        npc.occupiedVehicleId = null;
+        npc.vehicleSeat = 'none';
+        npc.companionState = 'exiting';
+        if (prevVeh) {
+          const vc = getVehicleCenter(prevVeh, camCar);
+          npc.x = vc.x - Math.sin(vc.heading) * 2.0;
+          npc.z = vc.z + Math.cos(vc.heading) * 2.0;
+          npc.y = sampleFacilityTerrain(npc.x, npc.z).y;
+        }
+        npc.statusText = 'Exited Vehicle';
+        return input;
+      }
+
+      npc.companionState = 'following';
       const dx = cam.x - npc.x;
       const dz = cam.z - npc.z;
       const dist = Math.hypot(dx, dz);
       if (dist > 2.4) {
         npc.yaw = Math.atan2(dz, dx);
         input.moveForward = 1;
-        input.sprint = dist > 9.5;
-        npc.statusText = dist > 9.5 ? 'Catching up' : 'Following Cam';
+        input.sprint = dist > 8.5;
+        npc.statusText = dist > 8.5 ? 'Catching up' : 'Following Cam';
       } else {
         npc.yaw = Math.atan2(cam.z - npc.z, cam.x - npc.x);
         npc.statusText = 'Beside Cam';
@@ -1041,106 +1504,200 @@ export function createRealityLabSystem(): RealityLabSystem {
       return input;
     }
 
+    // ─── MARCUS: Autonomous Owner of car-marcus AND bike-marcus ───
     if (npc.role === 'driver') {
-      // Marcus: Autonomously drives VX-01 around central testing loop when Cam isn't driving it
-      if (controllingVehicleKind === 'vx01') {
+      marcusModeTimer += dt;
+      if (marcusModeTimer > 22) {
+        marcusModeTimer = 0;
+        marcusPrefersBike = !marcusPrefersBike;
         if (npc.inVehicle) {
+          const prev = npc.occupiedVehicleId as FleetVehicleId;
+          const vc = getVehicleCenter(prev, camCar);
           npc.inVehicle = false;
+          npc.occupiedVehicleId = null;
           npc.vehicleSeat = 'none';
-          npc.x = vehicle.x + 2.4;
-          npc.z = vehicle.z;
+          npc.x = vc.x - Math.sin(vc.heading) * 2.2;
+          npc.z = vc.z + Math.cos(vc.heading) * 2.2;
+          npc.y = sampleFacilityTerrain(npc.x, npc.z).y;
         }
-        npc.statusText = 'Observing Drive';
+      }
+
+      let targetVehId: 'car-marcus' | 'bike-marcus' = marcusPrefersBike ? 'bike-marcus' : 'car-marcus';
+      if (activeVehicleId === targetVehId) {
+        targetVehId = targetVehId === 'car-marcus' ? 'bike-marcus' : 'car-marcus';
+      }
+      if (activeVehicleId === targetVehId) {
+        npc.statusText = 'Observing Fleet';
         return input;
       }
-      const dToCar = Math.hypot(vehicle.x - npc.x, vehicle.z - npc.z);
-      if (!npc.inVehicle) {
-        if (dToCar > 2.6) {
-          npc.yaw = Math.atan2(vehicle.z - npc.z, vehicle.x - npc.x);
-          input.moveForward = 0.85;
-          npc.statusText = 'Walking to VX-01';
-        } else {
+
+      if (targetVehId === 'car-marcus') {
+        const car = fleet.marcusCar;
+        const dToCar = Math.hypot(car.x - npc.x, car.z - npc.z);
+        if (npc.occupiedVehicleId !== 'car-marcus') {
+          if (dToCar > 2.8) {
+            npc.yaw = Math.atan2(car.z - npc.z, car.x - npc.x);
+            input.moveForward = 0.85;
+            npc.statusText = "Walking to Marcus's GT";
+            return input;
+          }
           npc.inVehicle = true;
+          npc.occupiedVehicleId = 'car-marcus';
           npc.vehicleSeat = 'driver';
-          npc.statusText = 'Driving Test Loop';
         }
+        const loop: Array<[number, number]> = [
+          [20, -14],
+          [20, 12],
+          [-12, 12],
+          [-12, -14],
+        ];
+        const [wx, wz] = loop[npc.aiWaypointIdx % loop.length];
+        if (Math.hypot(wx - car.x, wz - car.z) < 5.5) {
+          npc.aiWaypointIdx = (npc.aiWaypointIdx + 1) % loop.length;
+        }
+        const diff = wrapAngle(Math.atan2(wz - car.z, wx - car.x) - car.heading);
+        stepSimpleCarPhysics(car, { throttle: 0.45, brake: Math.abs(diff) > 0.9 ? 0.35 : 0, steer: Math.max(-1, Math.min(1, diff * 1.4)) }, dt);
+        const seat = getCarSeatWorld(car, 'driver');
+        npc.x = seat.x; npc.y = seat.y; npc.z = seat.z; npc.yaw = seat.yaw;
+        npc.posture = 'driving';
+        npc.statusText = 'Driving GT Loop';
+        return input;
+      } else {
+        const bike = fleet.marcusBike;
+        const dToBike = Math.hypot(bike.x - npc.x, bike.z - npc.z);
+        if (npc.occupiedVehicleId !== 'bike-marcus') {
+          if (dToBike > 2.4) {
+            npc.yaw = Math.atan2(bike.z - npc.z, bike.x - npc.x);
+            input.moveForward = 0.9;
+            npc.statusText = 'Walking to Dirt Bike';
+            return input;
+          }
+          npc.inVehicle = true;
+          npc.occupiedVehicleId = 'bike-marcus';
+          npc.vehicleSeat = 'driver';
+        }
+        const offroadLoop: Array<[number, number]> = [
+          [38, 22],
+          [38, 46],
+          [-18, 46],
+          [-12, 16],
+        ];
+        const [wx, wz] = offroadLoop[npc.aiWaypointIdx % offroadLoop.length];
+        if (Math.hypot(wx - bike.x, wz - bike.z) < 6.0) {
+          npc.aiWaypointIdx = (npc.aiWaypointIdx + 1) % offroadLoop.length;
+        }
+        const diff = wrapAngle(Math.atan2(wz - bike.z, wx - bike.x) - bike.heading);
+        stepDirtBikePhysics(bike, { throttle: 0.48, brake: Math.abs(diff) > 1.0 ? 0.25 : 0, steer: Math.max(-1, Math.min(1, diff * 1.2)), lean: Math.max(-0.5, Math.min(0.5, diff * 0.7)) }, dt);
+        const seat = getDirtBikeSeatWorld(bike, 'driver');
+        npc.x = seat.x; npc.y = seat.y; npc.z = seat.z; npc.yaw = seat.yaw;
+        npc.posture = 'riding_bike';
+        npc.statusText = 'Off-Road Bike Test';
         return input;
       }
-      // Autonomous slow-to-moderate test loop steering
-      const loopWaypoints: Array<[number, number]> = [
-        [16, -12],
-        [16, 10],
-        [-10, 10],
-        [-10, -12],
-      ];
-      const [wx, wz] = loopWaypoints[npc.aiWaypointIdx % loopWaypoints.length];
-      const wdx = wx - vehicle.x;
-      const wdz = wz - vehicle.z;
-      if (Math.hypot(wdx, wdz) < 5.0) {
-        npc.aiWaypointIdx = (npc.aiWaypointIdx + 1) % loopWaypoints.length;
-      }
-      const tgtAngle = Math.atan2(wdz, wdx);
-      let diff = tgtAngle - vehicle.heading;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      const spd = 8.5 * vehicleDamage.powerMultiplier;
-      vehicle.heading += Math.max(-1.6, Math.min(1.6, diff)) * dt;
-      vehicle.vx = Math.cos(vehicle.heading) * spd;
-      vehicle.vz = Math.sin(vehicle.heading) * spd;
-      vehicle.x += vehicle.vx * dt;
-      vehicle.z += vehicle.vz * dt;
-      vehicle.y = sampleFacilityTerrain(vehicle.x, vehicle.z).y;
-      vehicle.speed = spd;
-      vehicle.speedAbs = spd;
-      vehicle.wheelSpin += (spd / 0.34) * dt;
-      vehicle.steerAngle = Math.max(-0.45, Math.min(0.45, diff));
-      npc.x = vehicle.x;
-      npc.z = vehicle.z;
-      npc.y = vehicle.y;
-      npc.statusText = 'Driving Test Loop';
-      return input;
     }
 
+    // ─── MAYA: Autonomous 10-Step Weapons Testing AI Across 4 Stations ───
     if (npc.role === 'weapons') {
-      // Maya: Aims at glass/drywall/steel shooting range targets, fires, applies real Matter Core impact, reloads!
       const targets = panels.filter((p) => p.id.startsWith('range-'));
-      const tgt = targets[npc.aimTargetIdx % Math.max(1, targets.length)];
-      if (tgt) {
+      if (targets.length === 0) return input;
+      const station = MAYA_STATIONS[npc.weaponsStationIdx % MAYA_STATIONS.length];
+      const tgt = targets[npc.aimTargetIdx % targets.length];
+      npc.aiTimer += dt;
+
+      if (npc.weaponsPhase === 'moving_to_station') {
+        const dx = station[0] - npc.x;
+        const dz = station[1] - npc.z;
+        const dist = Math.hypot(dx, dz);
+        npc.aiming = false;
+        npc.posture = dist > 0.9 ? 'walk' : 'idle';
+        if (dist > 0.9) {
+          npc.yaw = Math.atan2(dz, dx);
+          input.moveForward = 0.78;
+          npc.statusText = `Moving to ${station[2]}`;
+        } else {
+          npc.weaponsPhase = 'taking_stance';
+          npc.aiTimer = 0;
+          npc.statusText = `Stance at ${station[2]}`;
+        }
+        return input;
+      }
+
+      if (npc.weaponsPhase === 'taking_stance') {
         npc.yaw = Math.atan2(tgt.z - npc.z, tgt.x - npc.x);
-        if (npc.reloadTimer > 0) {
+        npc.aiming = true;
+        npc.posture = npc.weaponsStationIdx % 2 === 1 ? 'kneel' : 'idle';
+        npc.statusText = `Aiming ${MATTER_SPECS[tgt.material].name}`;
+        if (npc.aiTimer >= 0.6) {
+          npc.weaponsPhase = 'firing_burst';
+          npc.burstRemaining = 2 + (npc.weaponsStationIdx % 3);
+          npc.aiTimer = 0;
+        }
+        return input;
+      }
+
+      if (npc.weaponsPhase === 'firing_burst') {
+        npc.yaw = Math.atan2(tgt.z - npc.z, tgt.x - npc.x);
+        npc.aiming = true;
+        if (npc.ammo <= 0) {
+          npc.reloadTimer = 1.65;
+          npc.weaponsPhase = 'reloading';
           npc.statusText = 'Reloading';
-        } else if (npc.ammo <= 0) {
-          npc.reloadTimer = 1.8;
-          npc.statusText = 'Reloading';
-        } else if (npc.fireCooldown <= 0) {
+          return input;
+        }
+        if (npc.fireCooldown <= 0 && npc.burstRemaining > 0) {
           npc.ammo -= 1;
-          npc.fireCooldown = 1.15;
+          npc.burstRemaining -= 1;
+          npc.fireCooldown = 0.28;
           npc.recoilKick = 1.0;
-          npc.statusText = `Testing ${MATTER_SPECS[tgt.material].name}`;
+          npc.statusText = `Firing ${MATTER_SPECS[tgt.material].name}`;
           if (!tgt.broken) {
             const res = applyMaterialImpact(panels, tgt, 26, 1, 0, 'weapons-test', debris);
+            spawnTracerAndPuff(npc.x + Math.cos(npc.yaw) * 0.8, npc.y + 1.38, npc.z + Math.sin(npc.yaw) * 0.8, tgt.x, tgt.y, tgt.z, MATTER_SPECS[tgt.material].color);
             if (res.broke) {
               recorder.metrics.structuralFailures += 1;
-              npc.aimTargetIdx = (npc.aimTargetIdx + 1) % targets.length;
+              pushLog(`Maya breached ${MATTER_SPECS[tgt.material].name} @ ${station[2]}`);
             }
-          } else {
-            npc.aimTargetIdx = (npc.aimTargetIdx + 1) % targets.length;
           }
           onWeaponShot?.(tgt.x, tgt.y, tgt.z);
         }
+        if (npc.burstRemaining <= 0) {
+          npc.weaponsPhase = 'assessing';
+          npc.aiTimer = 0;
+        }
+        return input;
+      }
+
+      if (npc.weaponsPhase === 'reloading') {
+        npc.aiming = false;
+        npc.statusText = 'Reloading';
+        if (npc.reloadTimer <= 0) {
+          npc.weaponsPhase = 'assessing';
+          npc.aiTimer = 0;
+        }
+        return input;
+      }
+
+      // Assessing damage -> log & rotate to next station
+      npc.aiming = false;
+      npc.statusText = `Logging ${MATTER_SPECS[tgt.material].name}`;
+      if (npc.aiTimer >= 1.1) {
+        if (tgt.broken) npc.aimTargetIdx = (npc.aimTargetIdx + 1) % targets.length;
+        else pushLog(`Maya tested ${MATTER_SPECS[tgt.material].name} (${Math.round(tgt.health * 100)}% HP)`);
+        npc.weaponsStationIdx = (npc.weaponsStationIdx + 1) % MAYA_STATIONS.length;
+        npc.weaponsPhase = 'moving_to_station';
+        npc.aiTimer = 0;
       }
       return input;
     }
 
+    // ─── DEVON: Engineer Moving Props Between Test Bays ───
     if (npc.role === 'engineer') {
-      // Devon: Autonomously picks up crates, carries them across the test bay, drops them, toggles switches!
       npc.aiTimer += dt;
       const carryTarget = interactions.props.find((p) => p.material === 'wood' && p.heldByCharId === null && p.baseZ < 0);
       if (!npc.carriedObjectId && carryTarget) {
         const dx = carryTarget.x - npc.x;
         const dz = carryTarget.z - npc.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 1.8) {
+        if (Math.hypot(dx, dz) > 1.8) {
           npc.yaw = Math.atan2(dz, dx);
           input.moveForward = 0.72;
           npc.statusText = 'Fetching crate';
@@ -1179,6 +1736,102 @@ export function createRealityLabSystem(): RealityLabSystem {
     return input;
   };
 
+  const resolvePanelHitsForVehicle = (
+    veh: { x: number; z: number; vx: number; vz: number; heading: number; speedAbs: number },
+    radius: number,
+    srcId: string,
+    dmgState: VehicleDamageState | null,
+    onImpactSound?: (intensity: number) => void,
+  ) => {
+    for (const p of panels) {
+      if (p.broken || p.collapsed) continue;
+      const dx = veh.x - p.x;
+      const dz = veh.z - p.z;
+      if (Math.abs(dx) < p.w * 0.5 + radius && Math.abs(dz) < p.d * 0.5 + radius && veh.speedAbs > 2.2) {
+        const energy = veh.speedAbs * (dmgState ? 11.5 : 5.5);
+        const dirX = Math.cos(veh.heading);
+        const dirZ = Math.sin(veh.heading);
+        const res = applyMaterialImpact(panels, p, energy, dirX, dirZ, srcId, debris);
+        if (res.deformed || res.broke) {
+          if (dmgState) applyVehicleZoneDamage(dmgState, veh.heading, dirX, dirZ, veh.speedAbs);
+          recorder.metrics.collisionEvents += 1;
+          recorder.metrics.maxImpactMs = Math.max(recorder.metrics.maxImpactMs, Math.round(veh.speedAbs * 10) / 10);
+          if (res.broke) {
+            recorder.metrics.structuralFailures += 1 + res.collapsedNeighbors;
+            pushLog(`${srcId} breached ${MATTER_SPECS[p.material].name}`);
+          }
+          veh.vx *= 0.65;
+          veh.vz *= 0.65;
+          particles.spawn(p.x, p.y, p.z, -dirX * 3, 2.5, -dirZ * 3, 0xfbbf24, 0.2, 0.35, 9, 0.2);
+          onImpactSound?.(0.65);
+        }
+      }
+    }
+  };
+
+  const emitSurfaceParticles = (
+    x: number, y: number, z: number,
+    vx: number, vz: number, speed: number,
+    dt: number,
+  ) => {
+    if (speed < 3.0) return;
+    const terr = sampleFacilityTerrain(x, z);
+    if (terr.surface === 'concrete' && !terr.inWater) return;
+    if (Math.random() > Math.min(0.85, speed * dt * 1.4)) return;
+    const color = terr.inWater ? 0xbae6fd : terr.spec.particleColor;
+    particles.spawn(
+      x + (Math.random() - 0.5) * 1.1,
+      y + 0.14,
+      z + (Math.random() - 0.5) * 1.1,
+      -vx * 0.18 + (Math.random() - 0.5) * 1.4,
+      terr.inWater ? 1.8 + Math.random() * 1.4 : 0.7 + Math.random() * 0.8,
+      -vz * 0.18 + (Math.random() - 0.5) * 1.4,
+      color,
+      terr.inWater ? 0.24 : 0.28,
+      0.55,
+      4.5,
+      1.1,
+    );
+  };
+
+  const resetWalls = () => {
+    resetStructuralPanels(panels);
+    for (const d of debris) d.active = false;
+    pushLog('Walls & debris reset');
+  };
+
+  const resetVehicles = (vehicle: VehicleState) => {
+    resetLabVehicleFleet(fleet, vehicle);
+    resetVehicleDamageState(vehicleDamage);
+    if (activeVehicleId) {
+      activeVehicleId = null;
+      const cam = getCam();
+      cam.inVehicle = false;
+      cam.occupiedVehicleId = null;
+      cam.vehicleSeat = 'none';
+    }
+    pushLog('All 4 vehicles reset & repaired');
+  };
+
+  const resetNpcs = () => {
+    const cam = getCam();
+    const fresh = createInitialRoster();
+    for (let i = 1; i < fresh.length; i++) {
+      roster[i] = fresh[i];
+    }
+    if (!activeVehicleId) {
+      cam.occupiedVehicleId = null;
+    }
+    marcusModeTimer = 0;
+    pushLog('NPC testers reset');
+  };
+
+  const resetProps = () => {
+    resetFacilityInteractions(interactions);
+    particles.clear();
+    pushLog('Props, doors & particles reset');
+  };
+
   return {
     group,
     roster,
@@ -1186,27 +1839,25 @@ export function createRealityLabSystem(): RealityLabSystem {
     debris,
     interactions,
     vehicleDamage,
+    fleet,
     recorder,
-    get controllingVehicle() { return controllingVehicleKind !== 'none'; },
-    get controllingVehicleKind() { return controllingVehicleKind; },
+    get controllingVehicle() { return activeVehicleId !== null; },
+    get controllingVehicleKind() { return getVehicleKind(); },
+    get activeVehicleId() { return activeVehicleId; },
     get cameraFirstPerson() { return cameraFirstPerson; },
-    playerBike,
+    playerBike: fleet.camBike,
 
-    stepSimulation: (rawDt, camInput, vehicle, bikeInput, onWeaponShot, onImpactSound) => {
+    stepSimulation: (rawDt, camInput, vehicle, bikeInput, onWeaponShot, onImpactSound, carInput) => {
       if (recorder.paused) return;
 
-      // Replay playback overrides live physics with recorded snapshots
       if (recorder.replaying && recorder.frames.length > 0) {
         recorder.replayTime += rawDt * recorder.speedScale;
         const endT = recorder.frames[recorder.frames.length - 1].t;
         if (recorder.replayTime > endT) recorder.replayTime = 0;
         const kf = getReplayFrameAt(recorder, recorder.replayTime);
         if (kf) {
-          vehicle.x = kf.vehicle.x;
-          vehicle.y = kf.vehicle.y;
-          vehicle.z = kf.vehicle.z;
-          vehicle.heading = kf.vehicle.heading;
-          vehicle.speedAbs = kf.vehicle.speed;
+          vehicle.x = kf.vehicle.x; vehicle.y = kf.vehicle.y; vehicle.z = kf.vehicle.z;
+          vehicle.heading = kf.vehicle.heading; vehicle.speedAbs = kf.vehicle.speed;
           for (const rc of kf.chars) {
             const c = roster.find((x) => x.id === rc.id);
             if (c) {
@@ -1221,37 +1872,52 @@ export function createRealityLabSystem(): RealityLabSystem {
       const dt = Math.min(0.05, Math.max(0.001, rawDt)) * recorder.speedScale;
       const cam = getCam();
 
-      // Step independent player dirt bike physics
-      if (controllingVehicleKind === 'dirtbike') {
-        const bikeEv = stepDirtBikePhysics(playerBike, bikeInput, dt);
-        if (bikeEv.landedHard) onImpactSound?.(0.32);
-        if (bikeEv.tippedOver) onImpactSound?.(0.45);
+      // Step dirt bikes & Marcus's GT
+      if (activeVehicleId === 'bike-cam') {
+        const ev = stepDirtBikePhysics(fleet.camBike, bikeInput, dt);
+        if (ev.landedHard) onImpactSound?.(0.32);
+        if (ev.tippedOver) onImpactSound?.(0.45);
       } else {
-        // Gentle coast when unmounted so bike settles cleanly
-        stepDirtBikePhysics(playerBike, { throttle: 0, brake: 0.35, steer: 0, lean: 0 }, dt);
+        stepDirtBikePhysics(fleet.camBike, { throttle: 0, brake: 0.35, steer: 0, lean: 0 }, dt);
       }
 
-      // Update Cam locomotion or seated position inside VX-01 or on Dirt Bike
-      if (controllingVehicleKind === 'vx01') {
+      if (activeVehicleId === 'bike-marcus') {
+        const ev = stepDirtBikePhysics(fleet.marcusBike, bikeInput, dt);
+        if (ev.landedHard) onImpactSound?.(0.32);
+        if (ev.tippedOver) onImpactSound?.(0.45);
+      } else {
+        const marcus = getMarcus();
+        if (!marcus || marcus.occupiedVehicleId !== 'bike-marcus') {
+          stepDirtBikePhysics(fleet.marcusBike, { throttle: 0, brake: 0.35, steer: 0, lean: 0 }, dt);
+        }
+      }
+
+      if (activeVehicleId === 'car-marcus' && carInput) {
+        stepSimpleCarPhysics(fleet.marcusCar, carInput, dt);
+      } else {
+        const marcus = getMarcus();
+        if (!marcus || marcus.occupiedVehicleId !== 'car-marcus') {
+          stepSimpleCarPhysics(fleet.marcusCar, { throttle: 0, brake: 0.35, steer: 0 }, dt);
+        }
+      }
+
+      // Sync Cam locomotion or seated inside any of the 4 vehicles
+      if (activeVehicleId) {
+        const seat = getFleetAnchor(activeVehicleId, 'driver', vehicle)!;
+        const isBike = activeVehicleId === 'bike-cam' || activeVehicleId === 'bike-marcus';
         cam.inVehicle = true;
+        cam.occupiedVehicleId = activeVehicleId;
         cam.vehicleSeat = 'driver';
         cam.aiming = false;
-        cam.x = vehicle.x;
-        cam.y = vehicle.y;
-        cam.z = vehicle.z;
-        cam.yaw = vehicle.heading;
-        cam.statusText = 'Driving VX-01';
-      } else if (controllingVehicleKind === 'dirtbike') {
-        cam.inVehicle = true;
-        cam.vehicleSeat = 'driver';
-        cam.aiming = false;
-        cam.x = playerBike.x;
-        cam.y = playerBike.y;
-        cam.z = playerBike.z;
-        cam.yaw = playerBike.heading;
-        cam.statusText = 'Riding Dirt Bike';
+        cam.posture = isBike ? 'riding_bike' : 'driving';
+        cam.x = seat.x;
+        cam.y = seat.y;
+        cam.z = seat.z;
+        cam.yaw = seat.yaw;
+        cam.statusText = `${isBike ? 'Riding' : 'Driving'} ${FLEET_SPAWNS[activeVehicleId].label}`;
       } else {
         cam.inVehicle = false;
+        cam.occupiedVehicleId = null;
         cam.vehicleSeat = 'none';
         stepCharacterPhysics(cam, camInput, dt);
         if (weaponFiringHeld && cam.weaponEquipped) {
@@ -1259,7 +1925,7 @@ export function createRealityLabSystem(): RealityLabSystem {
         }
       }
 
-      // Autonomous NPCs (all 4 permanent testers share the same physics & rig pipeline!)
+      // Step autonomous NPCs
       for (let i = 1; i < roster.length; i++) {
         const npc = roster[i];
         const aiInput = stepNpcBrain(npc, cam, vehicle, dt, onWeaponShot);
@@ -1281,7 +1947,7 @@ export function createRealityLabSystem(): RealityLabSystem {
         }
       }
 
-      // Shared character-to-character collisions (bumps, shoulder checks, ragdoll tripping)
+      // Character-to-character collisions
       const cEvents = resolveCharacterCollisions(roster);
       for (const ev of cEvents) {
         recorder.metrics.collisionEvents += 1;
@@ -1289,79 +1955,137 @@ export function createRealityLabSystem(): RealityLabSystem {
         if (ev.triggeredRagdoll) onImpactSound?.(0.32);
       }
 
-      // Physical vehicle-to-character collisions
-      const vImpacts = resolveVehicleCharacterCollisions(vehicle, 1420, roster, vehicleDamage);
-      for (const vi of vImpacts) {
+      // Car-to-character collisions for BOTH cars
+      for (const vi of resolveVehicleCharacterCollisions(vehicle, 1420, roster, vehicleDamage)) {
         recorder.metrics.collisionEvents += 1;
         recorder.metrics.maxImpactMs = Math.max(recorder.metrics.maxImpactMs, Math.round(vi.impactSpeed * 10) / 10);
         onImpactSound?.(Math.min(0.85, vi.impactSpeed / 16));
       }
+      for (const vi of resolveVehicleCharacterCollisions(fleet.marcusCar as unknown as VehicleState, 1520, roster, fleet.marcusCar.damage)) {
+        recorder.metrics.collisionEvents += 1;
+        onImpactSound?.(Math.min(0.85, vi.impactSpeed / 16));
+      }
 
-      // Vehicle-to-Material-Panel destruction testing
-      for (const p of panels) {
-        if (p.broken || p.collapsed) continue;
-        const dx = vehicle.x - p.x;
-        const dz = vehicle.z - p.z;
-        const hitX = Math.abs(dx) < p.w * 0.5 + 1.35;
-        const hitZ = Math.abs(dz) < p.d * 0.5 + 1.35;
-        if (hitX && hitZ && vehicle.speedAbs > 2.2) {
-          const energy = vehicle.speedAbs * 11.5;
-          const dirX = Math.cos(vehicle.heading);
-          const dirZ = Math.sin(vehicle.heading);
-          const res = applyMaterialImpact(panels, p, energy, dirX, dirZ, 'vx01-vehicle', debris);
-          if (res.deformed || res.broke) {
-            applyVehicleZoneDamage(vehicleDamage, vehicle.heading, dirX, dirZ, vehicle.speedAbs);
-            recorder.metrics.collisionEvents += 1;
-            recorder.metrics.maxImpactMs = Math.max(recorder.metrics.maxImpactMs, Math.round(vehicle.speedAbs * 10) / 10);
-            if (res.broke) recorder.metrics.structuralFailures += 1 + res.collapsedNeighbors;
-            vehicle.vx *= 0.65;
-            vehicle.vz *= 0.65;
-            onImpactSound?.(0.65);
+      // Car-to-Car collision & damage exchange
+      const ccDx = fleet.marcusCar.x - vehicle.x;
+      const ccDz = fleet.marcusCar.z - vehicle.z;
+      const ccDist = Math.hypot(ccDx, ccDz) || 0.001;
+      if (ccDist < 3.4) {
+        const nx = ccDx / ccDist;
+        const nz = ccDz / ccDist;
+        const overlap = (3.4 - ccDist) * 0.5;
+        vehicle.x -= nx * overlap;
+        vehicle.z -= nz * overlap;
+        fleet.marcusCar.x += nx * overlap;
+        fleet.marcusCar.z += nz * overlap;
+        const closing = Math.max(0, (vehicle.vx - fleet.marcusCar.vx) * nx + (vehicle.vz - fleet.marcusCar.vz) * nz);
+        if (closing > 1.8) {
+          applyVehicleZoneDamage(vehicleDamage, vehicle.heading, nx, nz, closing * 0.7);
+          applyVehicleZoneDamage(fleet.marcusCar.damage, fleet.marcusCar.heading, -nx, -nz, closing * 0.7);
+          vehicle.vx -= nx * closing * 0.52;
+          vehicle.vz -= nz * closing * 0.52;
+          fleet.marcusCar.vx += nx * closing * 0.52;
+          fleet.marcusCar.vz += nz * closing * 0.52;
+          particles.spawn((vehicle.x + fleet.marcusCar.x) * 0.5, vehicle.y + 0.7, (vehicle.z + fleet.marcusCar.z) * 0.5, 0, 2.8, 0, 0xfbbf24, 0.22, 0.32, 9, 0.1);
+          pushLog(`VX-01 / GT collision (${Math.round(closing)} m/s)`);
+          onImpactSound?.(Math.min(0.9, closing / 14));
+        }
+      }
+
+      // Subtle bike-to-character stumble
+      for (const bk of [fleet.camBike, fleet.marcusBike]) {
+        if (bk.speedAbs < 1.5) continue;
+        for (const ch of roster) {
+          if (ch.inVehicle) continue;
+          const bd = Math.hypot(ch.x - bk.x, ch.z - bk.z);
+          if (bd < 1.15) {
+            triggerStumble(ch, (ch.x - bk.x) || 1, (ch.z - bk.z) || 0, Math.min(0.9, bk.speedAbs / 12));
           }
         }
       }
 
-      // Step facility doors, floating/sinking props, structural collapses, pooled debris
+      // Vehicle-to-material-panel destruction testing
+      resolvePanelHitsForVehicle(vehicle, 1.35, 'vx01-vehicle', vehicleDamage, onImpactSound);
+      resolvePanelHitsForVehicle(fleet.marcusCar, 1.35, 'marcus-gt', fleet.marcusCar.damage, onImpactSound);
+      resolvePanelHitsForVehicle(fleet.camBike, 0.9, 'bike-cam', null, onImpactSound);
+      resolvePanelHitsForVehicle(fleet.marcusBike, 0.9, 'bike-marcus', null, onImpactSound);
+
+      // Pooled surface particles & persistent damaged engine smoke
+      emitSurfaceParticles(vehicle.x, vehicle.y, vehicle.z, vehicle.vx, vehicle.vz, vehicle.speedAbs, dt);
+      emitSurfaceParticles(fleet.marcusCar.x, fleet.marcusCar.y, fleet.marcusCar.z, fleet.marcusCar.vx, fleet.marcusCar.vz, fleet.marcusCar.speedAbs, dt);
+      emitSurfaceParticles(fleet.camBike.x, fleet.camBike.y, fleet.camBike.z, fleet.camBike.vx, fleet.camBike.vz, fleet.camBike.speedAbs, dt);
+      emitSurfaceParticles(fleet.marcusBike.x, fleet.marcusBike.y, fleet.marcusBike.z, fleet.marcusBike.vx, fleet.marcusBike.vz, fleet.marcusBike.speedAbs, dt);
+
+      smokeTimer += dt;
+      if (smokeTimer > 0.14) {
+        smokeTimer = 0;
+        if (vehicleDamage.engine > 0.25) {
+          const hx = vehicle.x + Math.cos(vehicle.heading) * 1.35;
+          const hz = vehicle.z + Math.sin(vehicle.heading) * 1.35;
+          particles.spawn(hx, vehicle.y + 0.95, hz, (Math.random() - 0.5) * 0.4, 1.5, (Math.random() - 0.5) * 0.4, vehicleDamage.engine > 0.65 ? 0x334155 : 0x94a3b8, 0.28, 0.9, -0.4, 1.6);
+        }
+        if (fleet.marcusCar.damage.engine > 0.25) {
+          const hx = fleet.marcusCar.x + Math.cos(fleet.marcusCar.heading) * 1.35;
+          const hz = fleet.marcusCar.z + Math.sin(fleet.marcusCar.heading) * 1.35;
+          particles.spawn(hx, fleet.marcusCar.y + 0.95, hz, (Math.random() - 0.5) * 0.4, 1.5, (Math.random() - 0.5) * 0.4, fleet.marcusCar.damage.engine > 0.65 ? 0x334155 : 0x94a3b8, 0.28, 0.9, -0.4, 1.6);
+        }
+      }
+
+      // Facility props, doors, structural panels, debris, and particles
       const waterCurrentOn = interactions.switches.find((s) => s.kind === 'water_current')?.active ?? true;
       stepFacilityInteractions(interactions, dt, waterCurrentOn);
       stepStructuralPanels(panels, dt);
       const activeDebris = stepDebrisPool(debris, dt, (x, z) => sampleFacilityTerrain(x, z).y);
+      particles.update(dt);
 
       recorder.metrics.activeDebris = activeDebris;
       recorder.metrics.damagePct = vehicleDamage.totalDamagePct;
       recorder.metrics.stabilityWarning = vehicleDamage.suspension > 0.65 || activeDebris > 105;
 
-      // Update contextual interaction prompt for Cam (VX-01 car OR player dirt bike)
+      // Contextual prompt covering all 4 independent fleet vehicles
+      const fleetCandidates: FleetPromptCandidate[] = [
+        { id: 'car-cam', kind: 'car', label: FLEET_SPAWNS['car-cam'].label, x: vehicle.x, z: vehicle.z },
+        { id: 'bike-cam', kind: 'dirtbike', label: FLEET_SPAWNS['bike-cam'].label, x: fleet.camBike.x, z: fleet.camBike.z },
+        { id: 'car-marcus', kind: 'car', label: FLEET_SPAWNS['car-marcus'].label, x: fleet.marcusCar.x, z: fleet.marcusCar.z },
+        { id: 'bike-marcus', kind: 'dirtbike', label: FLEET_SPAWNS['bike-marcus'].label, x: fleet.marcusBike.x, z: fleet.marcusBike.z },
+      ];
       nearestPrompt = findNearestInteraction(
         cam.x,
         cam.z,
         cam.carriedObjectId,
         vehicle.x,
         vehicle.z,
-        controllingVehicleKind !== 'none',
+        activeVehicleId !== null,
         interactions,
-        { x: playerBike.x, z: playerBike.z },
-        controllingVehicleKind === 'dirtbike' ? 'bike-player' : 'vx01',
+        undefined,
+        activeVehicleId ?? 'car-cam',
+        fleetCandidates,
       );
 
       recordExperimentFrame(recorder, dt, roster, vehicle, vehicleDamage, panels);
     },
 
     updateVisuals: (elapsedTime, vehicle, vehicleRoot) => {
+      lastElapsed = elapsedTime;
+
+      // Attach persistent physical damage overlay lazily onto shared VX-01 chassis root
+      if (vehicleRoot && attachedVehicleRoot !== vehicleRoot) {
+        attachedVehicleRoot = vehicleRoot;
+        vehicleRoot.add(vx01DamageOverlay.group);
+      }
+      vx01DamageOverlay.group.visible = true;
+      vx01DamageOverlay.sync(vehicleDamage);
+
       // Shimmer water basin waves
       const posAttr = waterGeo.attributes.position as THREE.BufferAttribute;
       const curOn = interactions.currentMultiplier > 0.1;
       for (let i = 0; i < posAttr.count; i++) {
         const vx = posAttr.getX(i);
         const vy = posAttr.getY(i);
-        const wave =
-          Math.sin(vx * 0.6 + elapsedTime * (curOn ? 3.2 : 1.0)) * 0.045 +
-          Math.cos(vy * 0.8 + elapsedTime * 2.1) * 0.03;
-        posAttr.setZ(i, wave);
+        posAttr.setZ(i, Math.sin(vx * 0.6 + elapsedTime * (curOn ? 3.2 : 1.0)) * 0.045 + Math.cos(vy * 0.8 + elapsedTime * 2.1) * 0.03);
       }
       posAttr.needsUpdate = true;
 
-      // Sync animated retracting roll-up shutter doors (scale vertically inside header housing)
       for (const d of interactions.doors) {
         const mesh = doorMeshes.get(d.id);
         if (mesh) {
@@ -1383,7 +2107,6 @@ export function createRealityLabSystem(): RealityLabSystem {
         if (mesh) mesh.position.set(p.x, p.y, p.z);
       }
 
-      // Sync destructible panels (deformation scale + tilt collapse + broken visibility)
       for (const p of panels) {
         const mesh = panelMeshes.get(p.id);
         if (!mesh) continue;
@@ -1395,7 +2118,6 @@ export function createRealityLabSystem(): RealityLabSystem {
         }
       }
 
-      // Sync pooled debris instanced mesh
       let idx = 0;
       for (let i = 0; i < debris.length; i++) {
         const d = debris[i];
@@ -1416,30 +2138,51 @@ export function createRealityLabSystem(): RealityLabSystem {
       debrisMesh.instanceMatrix.needsUpdate = true;
       if (debrisMesh.instanceColor) debrisMesh.instanceColor.needsUpdate = true;
 
-      // Sync independent player Dirt Bike 3D visual rig
-      playerBikeRig.root.position.set(playerBike.x, playerBike.y, playerBike.z);
-      playerBikeRig.root.rotation.set(0, -playerBike.heading, 0);
-      playerBikeRig.body.position.y = -(playerBike.frontSuspension + playerBike.rearSuspension) * 0.08;
-      playerBikeRig.body.rotation.set(playerBike.leanAngle, 0, playerBike.pitch);
-      playerBikeRig.forkPivot.rotation.set(0, -playerBike.steerAngle, 0);
-      playerBikeRig.frontWheel.rotation.z = -playerBike.wheelSpin;
-      playerBikeRig.rearWheel.rotation.z = -playerBike.wheelSpin;
+      // Sync both Dirt Bike rigs
+      const syncBikeRig = (rig: ReturnType<typeof createDirtBikeRig>, bk: DirtBikeState) => {
+        rig.root.position.set(bk.x, bk.y, bk.z);
+        rig.root.rotation.set(0, -bk.heading, 0);
+        rig.body.position.y = -(bk.frontSuspension + bk.rearSuspension) * 0.08;
+        rig.body.rotation.set(bk.leanAngle, 0, bk.pitch);
+        rig.forkPivot.rotation.set(0, -bk.steerAngle, 0);
+        rig.frontWheel.rotation.z = -bk.wheelSpin;
+        rig.rearWheel.rotation.z = -bk.wheelSpin;
+      };
+      syncBikeRig(camBikeRig, fleet.camBike);
+      syncBikeRig(marcusBikeRig, fleet.marcusBike);
 
-      // Sync Cam + 4 permanent NPC rigs
+      // Sync Marcus's GT crimson coupe + persistent damage overlay
+      const mc = fleet.marcusCar;
+      marcusCarRig.root.position.set(mc.x, mc.y, mc.z);
+      marcusCarRig.root.rotation.set(0, -mc.heading, 0);
+      marcusCarRig.body.rotation.set(mc.roll + mc.damage.steeringPullBias * 0.16, 0, mc.pitch);
+      marcusCarRig.damageOverlay.sync(mc.damage);
+      if (marcusCarRig.brakeLights.material instanceof THREE.MeshStandardMaterial) {
+        marcusCarRig.brakeLights.material.emissiveIntensity = mc.braking ? 3.2 : 0.8;
+      }
+      for (let i = 0; i < marcusCarRig.wheels.length; i++) {
+        const w = marcusCarRig.wheels[i];
+        w.rotation.z = -mc.wheelSpin;
+        if (i < 2) w.rotation.y = -mc.steerAngle;
+      }
+
+      // Sync Cam + all 4 NPC rigs with REAL seat anchors (never hiding riders!)
       for (const ch of roster) {
         const rig = charRigs.get(ch.id);
         if (!rig) continue;
         if (ch.role === 'player') {
-          rig.setFirstPerson(cameraFirstPerson && controllingVehicleKind === 'none');
+          rig.setFirstPerson(cameraFirstPerson);
         }
-        rig.update(ch, elapsedTime);
+        const seatAnchor =
+          ch.inVehicle && ch.occupiedVehicleId
+            ? getFleetAnchor(ch.occupiedVehicleId as FleetVehicleId, ch.vehicleSeat === 'passenger' ? 'passenger' : 'driver', vehicle)
+            : null;
+        rig.update(ch, elapsedTime, seatAnchor);
       }
 
-      // Apply subtle visual damage deformation on shared VX-01 chassis root
       if (vehicleRoot && vehicleDamage.totalDamagePct > 2) {
         vehicleRoot.rotation.z += Math.sin(vehicleDamage.steeringPullBias * 6) * 0.025 * vehicleDamage.suspension;
       }
-      // Subtle water drag on VX-01 inside basin
       const vt = sampleFacilityTerrain(vehicle.x, vehicle.z);
       if (vt.inWater && vehicle.speedAbs > 1.0) {
         vehicle.vx *= 0.992;
@@ -1451,7 +2194,6 @@ export function createRealityLabSystem(): RealityLabSystem {
       const cam = getCam();
       const k = 1 - Math.exp(-9.5 * Math.min(0.05, dt));
 
-      // Replay camera override angles
       if (recorder.replaying && recorder.replayCamera !== 'follow') {
         const angle = recorder.replayCamera;
         const tgt = new THREE.Vector3(vehicle.x, vehicle.y + 1.0, vehicle.z);
@@ -1466,47 +2208,30 @@ export function createRealityLabSystem(): RealityLabSystem {
         return;
       }
 
-      if (controllingVehicleKind === 'vx01' || controllingVehicleKind === 'dirtbike') {
-        const isBike = controllingVehicleKind === 'dirtbike';
-        const tx = isBike ? playerBike.x : vehicle.x;
-        const ty = isBike ? playerBike.y : vehicle.y;
-        const tz = isBike ? playerBike.z : vehicle.z;
-        const baseHeading = isBike ? playerBike.heading : vehicle.heading;
-        const orbitYaw = baseHeading + vehicleLookYaw;
+      if (activeVehicleId) {
+        const vc = getVehicleCenter(activeVehicleId, vehicle);
+        const isBike = vc.kind === 'dirtbike';
+        const orbitYaw = vc.heading + vehicleLookYaw;
         const lookCos = Math.cos(orbitYaw);
         const lookSin = Math.sin(orbitYaw);
-        const hCos = Math.cos(baseHeading);
-        const hSin = Math.sin(baseHeading);
+        const hCos = Math.cos(vc.heading);
+        const hSin = Math.sin(vc.heading);
         if (cameraFirstPerson) {
-          const eyeH = isBike ? 1.48 : 1.18;
-          camera.position.set(tx + hCos * 0.25, ty + eyeH, tz + hSin * 0.25);
-          camera.lookAt(
-            tx + lookCos * 22,
-            ty + eyeH - 0.1 - vehicleLookPitch * 12,
-            tz + lookSin * 22,
-          );
+          const eyeH = isBike ? 1.5 : 1.18;
+          camera.position.set(vc.x + hCos * 0.25, vc.y + eyeH, vc.z + hSin * 0.25);
+          camera.lookAt(vc.x + lookCos * 22, vc.y + eyeH - 0.1 - vehicleLookPitch * 12, vc.z + lookSin * 22);
           camera.fov = 72;
         } else {
-          const dist = (isBike ? 5.2 : 7.4) * camDistanceScale;
-          const height = isBike ? 2.25 : 2.85;
-          const desired = new THREE.Vector3(
-            tx - lookCos * dist,
-            ty + height + vehicleLookPitch * 2.2,
-            tz - lookSin * dist,
-          );
-          camera.position.lerp(desired, k);
-          camera.lookAt(
-            tx + lookCos * 2.8,
-            ty + (isBike ? 1.1 : 1.05) - vehicleLookPitch * 3.0,
-            tz + lookSin * 2.8,
-          );
+          const dist = (isBike ? 5.6 : 7.6) * camDistanceScale;
+          const height = isBike ? 2.35 : 2.9;
+          camera.position.lerp(new THREE.Vector3(vc.x - lookCos * dist, vc.y + height + vehicleLookPitch * 2.2, vc.z - lookSin * dist), k);
+          camera.lookAt(vc.x + lookCos * 2.8, vc.y + (isBike ? 1.15 : 1.05) - vehicleLookPitch * 3.0, vc.z + lookSin * 2.8);
           camera.fov = 66;
         }
         camera.updateProjectionMatrix();
         return;
       }
 
-      // On-foot Cam Third-Person / First-Person (smooth ADS zoom when aiming!)
       const cosY = Math.cos(cam.yaw);
       const sinY = Math.sin(cam.yaw);
       const targetFov = cam.aiming && cam.weaponEquipped ? 48 : 65;
@@ -1522,14 +2247,12 @@ export function createRealityLabSystem(): RealityLabSystem {
         const armed = cam.weaponEquipped && !cam.isRagdoll;
         const dist = (armed ? (cam.aiming ? 2.8 : 4.2) : 5.4) * camDistanceScale;
         const height = (armed ? (cam.aiming ? 1.82 : 2.15) : 2.75) - cam.crouchLevel * 0.45;
-        // Over-the-right-shoulder offset when armed so crosshair never sits behind Cam's head
         const shoulderSide = armed ? (cam.aiming ? 0.72 : 0.66) : 0;
         const rightX = -sinY * shoulderSide;
         const rightZ = cosY * shoulderSide;
         const desiredX = Math.max(FACILITY_BOUNDS.minX + 1.5, Math.min(FACILITY_BOUNDS.maxX - 1.5, cam.x - cosY * dist + rightX));
         const desiredZ = Math.max(FACILITY_BOUNDS.minZ + 1.5, Math.min(FACILITY_BOUNDS.maxZ - 1.5, cam.z - sinY * dist + rightZ));
-        const desired = new THREE.Vector3(desiredX, cam.y + height, desiredZ);
-        camera.position.lerp(desired, k);
+        camera.position.lerp(new THREE.Vector3(desiredX, cam.y + height, desiredZ), k);
         camera.lookAt(
           cam.x + cosY * (armed ? 10 : 3.2) + rightX * (armed ? 1.05 : 0),
           cam.y + (armed ? 1.48 : 1.25) - cam.crouchLevel * 0.35 - cam.pitch * (armed ? 6.5 : 4),
@@ -1537,7 +2260,6 @@ export function createRealityLabSystem(): RealityLabSystem {
         );
       }
 
-      // Smoothly hide/fade NPC nameplates when very close to camera lens so they never obscure the view
       for (const ch of roster) {
         const rig = charRigs.get(ch.id);
         if (rig?.nameSprite) {
@@ -1550,24 +2272,22 @@ export function createRealityLabSystem(): RealityLabSystem {
 
     tryInteract: (vehicle) => {
       const cam = getCam();
-      if (controllingVehicleKind !== 'none') {
-        const exitedKind = controllingVehicleKind;
-        controllingVehicleKind = 'none';
+      if (activeVehicleId) {
+        const exitedId = activeVehicleId;
+        const vc = getVehicleCenter(exitedId, vehicle);
+        activeVehicleId = null;
         cam.inVehicle = false;
+        cam.occupiedVehicleId = null;
         cam.vehicleSeat = 'none';
         vehicleLookYaw = 0;
         vehicleLookPitch = 0;
         weaponFiringHeld = false;
-        if (exitedKind === 'dirtbike') {
-          cam.x = playerBike.x - Math.sin(playerBike.heading) * 1.45;
-          cam.z = playerBike.z + Math.cos(playerBike.heading) * 1.45;
-          cam.yaw = playerBike.heading;
-          return 'Exited Dirt Bike';
-        }
-        cam.x = vehicle.x - Math.sin(vehicle.heading) * 2.2;
-        cam.z = vehicle.z + Math.cos(vehicle.heading) * 2.2;
-        cam.yaw = vehicle.heading;
-        return 'Exited VX-01';
+        cam.x = vc.x - Math.sin(vc.heading) * (vc.kind === 'dirtbike' ? 1.45 : 2.2);
+        cam.z = vc.z + Math.cos(vc.heading) * (vc.kind === 'dirtbike' ? 1.45 : 2.2);
+        cam.y = sampleFacilityTerrain(cam.x, cam.z).y;
+        cam.yaw = vc.heading;
+        pushLog(`Cam exited ${FLEET_SPAWNS[exitedId].label}`);
+        return `Exited ${FLEET_SPAWNS[exitedId].label}`;
       }
       if (cam.carriedObjectId) {
         const prop = interactions.props.find((p) => p.id === cam.carriedObjectId);
@@ -1582,16 +2302,25 @@ export function createRealityLabSystem(): RealityLabSystem {
       }
       if (!nearestPrompt) return null;
       if (nearestPrompt.kind === 'vehicle') {
+        const targetId = (nearestPrompt.id === 'vx01' ? 'car-cam' : nearestPrompt.id === 'bike-player' ? 'bike-cam' : nearestPrompt.id) as FleetVehicleId;
         weaponFiringHeld = false;
         cam.aiming = false;
         vehicleLookYaw = 0;
         vehicleLookPitch = 0;
-        if (nearestPrompt.id === 'bike-player') {
-          controllingVehicleKind = 'dirtbike';
-          return 'Riding Dirt Bike';
+        // Eject Marcus politely if Cam takes his car/bike
+        const marcus = getMarcus();
+        if (marcus && marcus.occupiedVehicleId === targetId) {
+          const vc = getVehicleCenter(targetId, vehicle);
+          marcus.inVehicle = false;
+          marcus.occupiedVehicleId = null;
+          marcus.vehicleSeat = 'none';
+          marcus.x = vc.x + Math.sin(vc.heading) * 2.2;
+          marcus.z = vc.z - Math.cos(vc.heading) * 2.2;
+          marcus.y = sampleFacilityTerrain(marcus.x, marcus.z).y;
         }
-        controllingVehicleKind = 'vx01';
-        return 'Driving VX-01';
+        activeVehicleId = targetId;
+        pushLog(`Cam entered ${FLEET_SPAWNS[targetId].label}`);
+        return `${FLEET_SPAWNS[targetId].kind === 'dirtbike' ? 'Riding' : 'Driving'} ${FLEET_SPAWNS[targetId].label}`;
       }
       if (nearestPrompt.kind === 'door') {
         const d = interactions.doors.find((x) => x.id === nearestPrompt!.id);
@@ -1605,7 +2334,7 @@ export function createRealityLabSystem(): RealityLabSystem {
         if (sw) {
           sw.active = !sw.active;
           if (sw.kind === 'reset_walls') {
-            resetStructuralPanels(panels);
+            resetWalls();
             sw.active = false;
             return 'Material Walls Reset';
           }
@@ -1623,12 +2352,10 @@ export function createRealityLabSystem(): RealityLabSystem {
       return null;
     },
 
-    toggleCameraView: () => {
-      cameraFirstPerson = !cameraFirstPerson;
-    },
+    toggleCameraView: () => { cameraFirstPerson = !cameraFirstPerson; },
 
     lookCamera: (yawDelta, pitchDelta) => {
-      if (controllingVehicleKind !== 'none') {
+      if (activeVehicleId) {
         vehicleLookYaw = wrapAngle(vehicleLookYaw + yawDelta);
         vehicleLookPitch = Math.max(-0.55, Math.min(0.55, vehicleLookPitch + pitchDelta));
         return;
@@ -1639,11 +2366,8 @@ export function createRealityLabSystem(): RealityLabSystem {
     togglePosture: (mode) => {
       const cam = getCam();
       if (cam.inVehicle || cam.isRagdoll) return;
-      if (mode === 'crouch') {
-        cam.posture = cam.posture === 'crouch' || cam.posture === 'kneel' ? 'idle' : 'kneel';
-      } else {
-        cam.posture = cam.posture === 'prone' || cam.posture === 'crawl' ? 'idle' : 'prone';
-      }
+      if (mode === 'crouch') cam.posture = cam.posture === 'crouch' || cam.posture === 'kneel' ? 'idle' : 'kneel';
+      else cam.posture = cam.posture === 'prone' || cam.posture === 'crawl' ? 'idle' : 'prone';
     },
 
     toggleWeapon: () => {
@@ -1661,56 +2385,66 @@ export function createRealityLabSystem(): RealityLabSystem {
       cam.aiming = active;
     },
 
-    setWeaponFiring: (active) => {
-      weaponFiringHeld = active;
+    setWeaponFiring: (active) => { weaponFiringHeld = active; },
+    reloadWeapon: () => triggerCharacterReload(getCam()),
+
+    toggleCompanionCommand: () => {
+      const elena = getElena();
+      if (!elena) return 'follow';
+      elena.companionCommand = elena.companionCommand === 'follow' ? 'wait' : 'follow';
+      pushLog(`Elena set to ${elena.companionCommand.toUpperCase()}`);
+      return elena.companionCommand;
     },
 
-    reloadWeapon: () => {
-      return triggerCharacterReload(getCam());
-    },
+    resetWalls,
+    resetVehicles,
+    resetNpcs,
+    resetProps,
 
     resetExperiment: (vehicle) => {
       const fresh = createInitialRoster();
       roster.splice(0, roster.length, ...fresh);
-      resetStructuralPanels(panels);
-      resetFacilityInteractions(interactions);
-      resetVehicleDamageState(vehicleDamage);
+      resetWalls();
+      resetProps();
+      resetVehicles(vehicle);
       resetExperimentRecorder(recorder);
-      resetDirtBike(playerBike, 1.4, -0.6, -Math.PI * 0.5);
-      for (const d of debris) d.active = false;
-      controllingVehicleKind = 'none';
+      activeVehicleId = null;
       vehicleLookYaw = 0;
       vehicleLookPitch = 0;
       weaponFiringHeld = false;
-      vehicle.x = 6;
-      vehicle.z = 0;
-      vehicle.y = 0;
-      vehicle.vx = 0;
-      vehicle.vz = 0;
-      vehicle.heading = -Math.PI * 0.5;
-      vehicle.speed = 0;
-      vehicle.speedAbs = 0;
+      marcusModeTimer = 0;
+      experimentLog.length = 0;
+      experimentLog.push('Full Reality Lab reset');
+    },
+
+    detachOverlays: () => {
+      vx01DamageOverlay.group.visible = false;
     },
 
     getSnapshot: (vehicle): RealityLabSnapshot => {
       const cam = getCam();
-      const activeX =
-        controllingVehicleKind === 'vx01'
-          ? vehicle.x
-          : controllingVehicleKind === 'dirtbike'
-            ? playerBike.x
-            : cam.x;
-      const activeZ =
-        controllingVehicleKind === 'vx01'
-          ? vehicle.z
-          : controllingVehicleKind === 'dirtbike'
-            ? playerBike.z
-            : cam.z;
-      const terr = sampleFacilityTerrain(activeX, activeZ);
+      const elena = getElena();
+      const activePos = activeVehicleId ? getVehicleCenter(activeVehicleId, vehicle) : { x: cam.x, z: cam.z };
+      const terr = sampleFacilityTerrain(activePos.x, activePos.z);
       const endT = recorder.frames.length > 0 ? recorder.frames[recorder.frames.length - 1].t : 0;
+      const activeBike = activeVehicleId === 'bike-marcus' ? fleet.marcusBike : fleet.camBike;
+      const occupantOf = (id: FleetVehicleId) => {
+        const found = roster.find((r) => r.occupiedVehicleId === id && r.inVehicle);
+        return found ? found.name : null;
+      };
+
+      const fleetSummary: FleetSummaryItem[] = [
+        { id: 'car-cam', label: FLEET_SPAWNS['car-cam'].label, owner: 'cam', kind: 'car', damagePct: vehicleDamage.totalDamagePct, occupiedBy: occupantOf('car-cam') },
+        { id: 'bike-cam', label: FLEET_SPAWNS['bike-cam'].label, owner: 'cam', kind: 'dirtbike', damagePct: 0, occupiedBy: occupantOf('bike-cam') },
+        { id: 'car-marcus', label: FLEET_SPAWNS['car-marcus'].label, owner: 'marcus', kind: 'car', damagePct: fleet.marcusCar.damage.totalDamagePct, occupiedBy: occupantOf('car-marcus') },
+        { id: 'bike-marcus', label: FLEET_SPAWNS['bike-marcus'].label, owner: 'marcus', kind: 'dirtbike', damagePct: 0, occupiedBy: occupantOf('bike-marcus') },
+      ];
+
       return {
-        controllingVehicle: controllingVehicleKind !== 'none',
-        controllingVehicleKind,
+        controllingVehicle: activeVehicleId !== null,
+        controllingVehicleKind: getVehicleKind(),
+        activeVehicleId,
+        activeVehicleLabel: activeVehicleId ? FLEET_SPAWNS[activeVehicleId].label : null,
         cameraFirstPerson,
         posture: cam.posture,
         surfaceLabel: terr.spec.label,
@@ -1722,9 +2456,9 @@ export function createRealityLabSystem(): RealityLabSystem {
         aiming: cam.aiming,
         ammo: cam.ammo,
         reloading: cam.reloadTimer > 0,
-        bikeSpeedKmh: Math.round(playerBike.speedAbs * 3.6),
-        bikeLeanDeg: Math.round((playerBike.leanAngle * 180) / Math.PI),
-        bikeFallen: playerBike.fallen,
+        bikeSpeedKmh: Math.round(activeBike.speedAbs * 3.6),
+        bikeLeanDeg: Math.round((activeBike.leanAngle * 180) / Math.PI),
+        bikeFallen: activeBike.fallen,
         activeNpcs: roster.slice(1).map((n) => ({
           id: n.id,
           name: n.name,
@@ -1732,7 +2466,12 @@ export function createRealityLabSystem(): RealityLabSystem {
           posture: n.posture,
           status: n.statusText,
         })),
+        fleetSummary,
+        elenaStatus: elena?.statusText ?? 'Offline',
+        elenaCommand: elena?.companionCommand ?? 'follow',
+        experimentLog: [...experimentLog],
         vehicleDamagePct: vehicleDamage.totalDamagePct,
+        marcusCarDamagePct: fleet.marcusCar.damage.totalDamagePct,
         paused: recorder.paused,
         replaying: recorder.replaying,
         speedScale: recorder.speedScale,
@@ -1745,6 +2484,10 @@ export function createRealityLabSystem(): RealityLabSystem {
     },
 
     dispose: () => {
+      if (attachedVehicleRoot) {
+        attachedVehicleRoot.remove(vx01DamageOverlay.group);
+        attachedVehicleRoot = null;
+      }
       charRigs.forEach((r) => r.dispose());
       disposables.forEach((d) => d.dispose());
     },

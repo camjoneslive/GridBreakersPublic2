@@ -642,11 +642,17 @@ export function createDefaultFacilityPanels(): StructuralPanel[] {
     },
   );
 
-  // Shooting Range Targets for NPC 02 (Maya - Weapons Tester)
+  // Shooting Range Targets for NPC 02 (Maya - Autonomous Weapons Tester)
   const targetDefs: Array<{ id: string; mat: MaterialId; x: number; z: number }> = [
     { id: 'range-glass-1', mat: 'glass', x: 34, z: -18 },
     { id: 'range-drywall-1', mat: 'drywall', x: 34, z: -12 },
+    { id: 'range-wood-1', mat: 'wood', x: 38, z: -16 },
+    { id: 'range-brick-1', mat: 'brick', x: 38, z: -10 },
     { id: 'range-steel-1', mat: 'steel', x: 34, z: -6 },
+    // High-Speed Crash Lane replaceable test barriers
+    { id: 'crash-drywall-1', mat: 'drywall', x: -16, z: -55 },
+    { id: 'crash-wood-1', mat: 'wood', x: 8, z: -55 },
+    { id: 'crash-concrete-1', mat: 'concrete', x: 38, z: -55 },
   ];
   for (const t of targetDefs) {
     panels.push({
@@ -655,9 +661,9 @@ export function createDefaultFacilityPanels(): StructuralPanel[] {
       x: t.x,
       y: 1.25,
       z: t.z,
-      w: 0.3,
-      h: 2.0,
-      d: 1.8,
+      w: t.id.startsWith('crash-') ? 0.5 : 0.3,
+      h: t.id.startsWith('crash-') ? 2.2 : 2.0,
+      d: t.id.startsWith('crash-') ? 5.2 : 1.8,
       baseX: t.x,
       baseY: 1.25,
       baseZ: t.z,

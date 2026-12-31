@@ -395,6 +395,11 @@ export default function App() {
                   onSetReplayCamera={(cam) => engineRef.current?.labSetReplayCamera(cam)}
                   onToggleDiagnostics={() => engineRef.current?.labToggleDiagnostics()}
                   onResetLab={() => engineRef.current?.labReset()}
+                  onResetWalls={() => engineRef.current?.labResetWalls()}
+                  onResetVehicles={() => engineRef.current?.labResetVehicles()}
+                  onResetNpcs={() => engineRef.current?.labResetNpcs()}
+                  onResetProps={() => engineRef.current?.labResetProps()}
+                  onToggleElenaCommand={() => engineRef.current?.labToggleElenaCommand()}
                   onRagdollTest={() => engineRef.current?.labTriggerRagdollTest()}
                   onPauseMenu={() => {
                     engineRef.current?.clearTouchInputs();

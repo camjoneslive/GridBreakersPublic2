@@ -1,0 +1,233 @@
+GRIDBREAKER: REALITY LAB — MAJOR WORLD, VEHICLE, CHARACTER & PHYSICS UPGRADE
+IMPLEMENTATION PROMPT FOR GOOGLE AI STUDIO
+
+MISSION
+Upgrade the existing GRIDBREAKER: REALITY LAB project into a much larger, more impressive, more believable and more useful interactive physics testing playground. Be ambitious and creative: aim for a memorable, cinematic “open-world vehicle and human physics laboratory” experience. At the same time, protect the working project. Preserve existing gameplay, controls, characters, experiments, systems, and mobile support. Do not replace the project with a new demo or perform an unnecessary rewrite.
+
+The user wants meaningful improvements in the running build, not just attractive mockups. Every major feature must connect to actual gameplay, simulation, collision, interaction, or testing logic.
+
+IMPORTANT WORKING RULES
+1. First inspect the complete existing codebase and understand the current architecture. Identify the actual causes of reported problems before editing.
+2. Do not assume a feature exists because a test, label, or UI element mentions it. Verify it works in the running scene.
+3. Preserve existing working features and public APIs wherever practical. Avoid destructive rewrites.
+4. Implement in clear milestones within this task. After each milestone, run available tests, TypeScript checks, and production build. Fix regressions before continuing.
+5. Do not silently skip a feature. If a requested feature cannot be completed safely in the current architecture, explain exactly what is missing and implement the strongest compatible interim solution.
+6. Do not fake physics with visual-only animations. Visual effects must correspond to real simulation state wherever practical.
+7. Optimize for Android/mobile first while retaining desktop controls. Use quality scaling, object pooling, instancing, and sensible simulation budgets. Avoid expensive dependencies unless the architecture genuinely needs them.
+8. Do not claim success unless a feature is implemented and verified.
+
+MILESTONE 0 — REPOSITORY AUDIT AND BASELINE
+Inspect the existing project, including scene/world creation, terrain generation, vehicle definitions/spawning/ownership/physics/damage, character rendering/rigs/animation/movement/occupancy/AI, weapon models and AI, ragdoll/collision systems, materials/lighting/particles/audio, mobile and desktop controls, camera/HUD, tests and build scripts.
+
+Identify the actual causes of:
+- The player character disappearing or becoming invisible when riding the dirt bike.
+- Elena not reliably boarding and riding with the player.
+- The scene not visibly providing two cars and two dirt bikes.
+- Weapons AI standing in place and only firing.
+- Blocky, undetailed weapon models.
+- Ragdolls floating away or reacting with one generic animation.
+- Car damage not looking sufficiently physical or persistent.
+
+Determine whether vehicles have independent identities/state, whether characters are rendered separately from simulation, whether occupancy uses actual seat anchors, whether ragdolls are connected constrained bodies, whether terrain rendering and collision share surface data, and whether damage persists and affects handling.
+
+Record a concise baseline and then proceed. Do not stop after the audit.
+
+MILESTONE 1 — MAKE THE TEST LAB MUCH BIGGER AND MORE CREATIVE
+Expand the current test area substantially. Build a coherent, connected proving ground with multiple zones, clear routes, room to drive, ride, fight, collide, explore and observe. Make it feel like a purpose-built experimental facility rather than a small empty test pad.
+
+A. MAIN VEHICLE PROVING GROUNDS
+- Long high-speed test straight with braking and stopping-distance markers.
+- Broad handling circuit with tight turns, sweeping turns, chicanes and banked sections.
+- Skidpad/donut area for grip, drift and traction testing.
+- Ramp and jump course with multiple ramp heights and landing surfaces.
+- Rollover and recovery area with safe run-off space.
+- Vehicle crash lane with replaceable test barriers and impact targets.
+
+B. MATERIAL AND DESTRUCTION RANGE
+Create separated, reusable stations:
+- Thin drywall/partition wall that breaks through convincingly.
+- Strong concrete/masonry wall that resists impacts and shows appropriate damage.
+- Reinforced solid barrier for high-energy vehicle tests.
+- Wooden fences, crates, pallets and stacked objects.
+- Metal barriers and movable props.
+- Glass panels with convincing breakage and fragments.
+- Dirt and gravel mounds that can be driven through.
+- Water basin or shallow pond for splash, tire spray and character interaction.
+- Mud pit and deep sand section.
+- Loose debris and objects that can be knocked over, scattered and pushed.
+
+C. HUMAN PHYSICS AND ANIMATION ARENA
+- Flat impact-testing floor.
+- Soft and hard landing surfaces.
+- Stairs, ramps, low walls, railings and obstacles for locomotion tests.
+- Controlled NPC-versus-NPC collision lane.
+- Vehicle-versus-NPC test lane with clear safety separation and reset controls.
+- Fall/recovery platform with several heights.
+- Obstacle course for walking, running, jumping, climbing and navigation tests.
+
+D. TERRAIN AND ENVIRONMENT COURSE
+Connect distinct terrain types for direct comparison: asphalt, concrete, gravel, sand, mud, grass, dirt, rock and shallow water. Include slopes, bumps, ruts, uneven ground and transitions. Terrain must affect traction, braking, suspension, footsteps, movement and particles — not just color.
+
+E. OBSERVATION AND CONTROL AREA
+- Central raised observation deck or control tower with a clear view of the lab.
+- Vehicle/NPC spawn and reset area.
+- Compact experiment control station with readable status.
+- Space to park and inspect all four vehicles.
+- Distinctive skyline or distant industrial/test-facility backdrop.
+
+Make the layout expansive without wasting performance. Use modular pieces, instancing for repeated props, LOD/distance culling and staged loading if appropriate. Add signs, painted markings, cones, barriers, lane lines, numbered stations and visual landmarks. Keep important test areas accessible.
+
+Add practical reset controls for individual stations, vehicles/NPCs, loose props/debris and the entire lab. Do not reset the whole simulation to repeat one test.
+
+MILESTONE 2 — FOUR DISTINCT VEHICLES, OWNERSHIP AND RIDING
+The lab must contain FOUR independently functioning vehicles:
+1. Cam’s car.
+2. Cam’s dirt bike.
+3. Marcus’s car.
+4. Marcus’s dirt bike.
+
+Do not interpret this as two vehicles total. Each needs a unique persistent ID, owner, independent position/rotation/velocity/damage/suspension/wheel state/condition, distinct spawn position, recognizable visual identity, and reliable enter/drive/exit/reset behavior. Use a shared vehicle framework with per-vehicle state, not fragile copy-pasted physics.
+
+CARS
+Improve chassis and wheel proportions, suspension response, weight transfer, steering, braking, acceleration and grip. Surface type must matter. Add working lights/brake lights where supported, wheel rotation and steering that match movement, and convincing engine/tire/suspension/collision audio.
+
+DIRT BIKES
+Treat bikes as motorcycles, not small cars:
+- Two-wheel geometry and tire contact.
+- Front/rear suspension response.
+- Steering geometry and rider lean.
+- Weight transfer during acceleration and braking.
+- Jump takeoff, airborne behavior and landing compression.
+- Low-speed stability and reasonable recovery from falls.
+- Surface-dependent traction and dirt/mud effects.
+- Proper rider pose attached to the bike.
+
+Fix the disappearing-player bug. The player must remain visibly attached to the bike. Keep character visibility, animation state, camera and vehicle occupancy synchronized through mounting, riding, collisions, dismounting and resets.
+
+MILESTONE 3 — RELIABLE PASSENGER SYSTEM FOR ELENA
+Elena must accompany the player in both the car and on the dirt bike, provided the bike has a properly modeled passenger position.
+
+Use explicit seat/occupancy anchors and state transitions: approach, select seat, mount/board, occupy, ride, exit/dismount, resume companion behavior.
+
+CAR:
+- Player in driver seat; Elena in passenger seat.
+- Correct body, hands, legs and orientation.
+- Elena remains visible and attached while moving.
+- She exits safely and resumes following when asked or appropriate.
+
+DIRT BIKE:
+- Player in driver position.
+- Elena uses a genuine passenger/pillion position with suitable seat, foot placement and pose attachment.
+- Both remain visible and aligned.
+- Support sensible leaning and collision response.
+- If current bike geometry/physics cannot support two riders, extend it rather than faking her presence or hiding her.
+
+Never teleport Elena into a vehicle without a visible boarding transition. Never leave her frozen at the previous location after the player departs. Give clear feedback when a seat is unavailable or boarding fails.
+
+MILESTONE 4 — BETTER HUMAN MODELS, ANIMATION AND WEAPON MODELS
+Upgrade primitive-looking figures toward detailed, believable human characters.
+
+Preferred approach: use properly rigged and skinned GLB/glTF assets if suitable assets already exist or can be added through the project asset pipeline. Use a shared humanoid skeleton/rig and animation foundation while preserving distinct identities, clothing, proportions and equipment. Improve faces, hands, fingers, boots, clothing layers, seams, folds, pockets and accessories. Ensure materials respond properly to lighting. Keep geometry and texture budgets mobile-friendly.
+
+If external character assets are unavailable, substantially improve procedural models as an interim step. Do not claim production-quality realism if they remain primitive geometry.
+
+Improve walk/run cycles and transitions, start/stop and turning, jumping, falling, stumbling, bracing and getting up, vehicle entry/exit, car and bike riding poses, aim/fire/reload and foot placement.
+
+WEAPON MODELS
+Replace blocky placeholders with detailed game-ready visual models. Improve proportions, receiver, barrel, stock, grip, sights, magazine and material definition. Use safe fictionalized or generic game-asset styling. Keep functionality connected to existing game systems. Improve muzzle flash, impact effects, smoke and audio without compromising mobile performance.
+
+MILESTONE 5 — WEAPONS AI MUST ACTUALLY TEST THE LAB
+Weapons AI must not simply stand in one place and continuously shoot.
+
+Give the NPC an autonomous task loop:
+1. Select a test station/objective.
+2. Navigate to it.
+3. Choose a sensible position and stance.
+4. Identify a designated target/material.
+5. Aim and fire controlled bursts.
+6. Pause and assess the result.
+7. Reload when required.
+8. Move to another station.
+9. Report a concise result to the experiment log/HUD.
+10. Repeat or return to a designated position.
+
+Behaviors should include testing targets at different distances and materials, moving between cover/firing positions, reacting to impacts and obstacles, line-of-sight checks and sensible navigation. Avoid shooting companions or the player unless a controlled test explicitly calls for it. Do not fire continuously without a valid target. Use readable state-driven animations. Add a small status indicator if it fits without clutter.
+
+MILESTONE 6 — REAL RAGDOLL AND HUMAN COLLISION PHYSICS
+Use a hybrid animation/physics approach:
+- Normal locomotion animation.
+- Partial physics reactions for smaller hits and balance loss.
+- Full-body ragdoll for strong impacts.
+- Connected body segments with joint constraints where supported.
+- Stable ground contact, friction and settling.
+- Recovery based on actual pose/support, not instant teleport.
+- Smooth transition back to animation.
+
+Impact response depends on speed/direction, contact point/body part, relative mass and momentum, posture, ground material/slope/friction, and whether the collision is with a character, vehicle, wall or ground.
+
+Test NPC-to-NPC, player-to-NPC, vehicle-to-NPC, wall/obstacle impacts, falls from different heights, and sliding/settling on different terrain.
+
+Avoid “float away with one animation.” Characters should react to actual collisions, rotate/tumble plausibly, contact the ground, settle and recover. Prevent endless bouncing, tunneling and suspended bodies.
+
+MILESTONE 7 — VEHICLE DAMAGE AND DESTRUCTION
+Make damage visible, persistent and tied to collision energy.
+
+Damage zones: front/rear bumpers, hood/trunk, doors/side panels, fenders, glass, wheels/suspension and engine/drivetrain.
+
+Damage depends on impact speed, direction, contact location and severity. Include scratches, paint damage, dents/deformation, broken/cracked glass, displaced/detached components where practical, wheel alignment/suspension damage, and handling/acceleration/braking changes when components are damaged. Damage persists until repaired or reset.
+
+Use a practical hybrid approach: prebuilt deformation states, morph targets or localized mesh deformation combined with independent physical damage values. Avoid expensive full soft-body simulation unless already supported reliably.
+
+Make drywall, wood, concrete, metal, terrain and vehicle collisions visibly different. Match visual results to impact and material.
+
+MILESTONE 8 — TERRAIN, PARTICLES, MATERIALS AND AUDIO
+Create distinct profiles for asphalt, concrete, gravel, sand, mud, grass, dirt, rock and water. Each surface affects traction, braking, tire response, suspension, footsteps, particles and audio.
+
+Add convincing sand clouds, dust trails, mud splashes/clumps, gravel scattering, tire smoke where appropriate, water spray/ripples, wall dust/debris, glass fragments, concrete/wood particles, material-appropriate sparks, and surface-specific footstep effects.
+
+Use pooled particles and instancing. Effects scale down gracefully on mobile. Avoid unlimited particle/object spawning.
+
+Improve PBR materials: base color, roughness, metallic response, normal detail where available; convincing tire rubber, vehicle paint, glass, metal, concrete, wood, soil, mud and fabric. Improve shadows, ambient/environment lighting, reflections where supported and atmospheric depth. Avoid excessive bloom/glare.
+
+Improve spatial audio: engine rev/load, tire rolling/skid/gravel, suspension/landing, dirt-bike engine/chain, footsteps by surface, weapon handling/fire/reload, human impacts/falls, glass/wood/drywall/concrete/metal collisions, water/mud/debris and facility ambience. Use distance attenuation, variation, cooldowns and sensible mixing.
+
+MILESTONE 9 — CAMERA, HUD AND MOBILE EXPERIENCE
+Preserve and improve Android touch controls and desktop keyboard/mouse controls. Keep controls responsive and intuitive. Ensure touch controls do not block world interaction. Add clear enter/exit and companion interaction feedback. Camera must behave correctly while walking, driving, riding, colliding and switching vehicles. Never hide the player or clip inside vehicles unnecessarily. Keep ordinary HUD minimal and readable; show optional station information when useful.
+
+If supported, provide Mobile Performance, Balanced and High Fidelity settings. Scale shadows, particles, reflections, model detail and distant simulation appropriately without compromising essential collision/gameplay correctness.
+
+MILESTONE 10 — VERIFICATION AND DELIVERY
+Create/update tests for actual behavior, not just data structure presence.
+
+Verify:
+- Four independently spawned vehicles exist: two cars and two dirt bikes.
+- Each has unique ID, owner, state and reset behavior.
+- Player remains visible while driving and riding.
+- Elena can board, remain attached as passenger and exit the car.
+- Elena can board, remain attached as passenger and exit the dirt bike when two-up support is implemented.
+- Character/vehicle transforms stay synchronized.
+- Weapons AI navigates and completes multiple testing tasks rather than standing and firing indefinitely.
+- Ragdoll responds to collision direction/strength and settles.
+- Terrain surfaces produce distinct traction and effects.
+- Vehicle damage persists and affects handling.
+- Individual station and full-lab reset work.
+- Existing controls/features still work.
+- No major console errors or uncaught exceptions.
+
+Run existing tests, TypeScript/lint checks and production build. Fix introduced failures.
+
+Report:
+1. What was already present.
+2. What was broken and the root cause.
+3. What was implemented.
+4. What remains incomplete and why.
+5. Test/build results.
+6. Performance compromises for Android.
+7. Exactly what the user should test in the running preview.
+
+FINAL CREATIVE DIRECTION
+Make the lab feel like a place where the player can discover what the simulation is capable of. Add visual storytelling: a large industrial research facility, test-zone signage, warning lights, painted road markings, cranes/gantries, observation windows, vehicle service bays, prop storage, crash barriers, debris fields and distant scenery.
+
+Add surprising but useful experiments where they fit: a multi-surface downhill course, destructible obstacle maze, suspension staircase, mud-and-water crossing, vehicle-versus-structure comparison lane, and other imaginative test stations that genuinely exercise the simulation.
+
+Be ambitious in the experience, disciplined in engineering. Prioritize a stable, playable, measurable simulation over decorative features. Keep the existing GRIDBREAKER: REALITY LAB identity and make this a major step forward.
