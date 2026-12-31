@@ -7,8 +7,17 @@ import {
   createInitialRoster,
   resolveCharacterCollisions,
   stepCharacterPhysics,
+  toggleCharacterWeapon,
+  triggerCharacterReload,
   triggerRagdoll,
 } from './characterCore';
+import {
+  createDirtBike,
+  DirtBikeInput,
+  DirtBikeState,
+  resetDirtBike,
+  stepDirtBikePhysics,
+} from './dirtBikeCore';
 import {
   FACILITY_BOUNDS,
   LAB_SURFACES,
@@ -72,13 +81,25 @@ export interface CharacterVisualRig {
   dispose: () => void;
 }
 
+export type ActiveVehicleKind = 'none' | 'vx01' | 'dirtbike';
+
 export interface RealityLabSnapshot {
   controllingVehicle: boolean;
+  controllingVehicleKind: ActiveVehicleKind;
   cameraFirstPerson: boolean;
   posture: CharacterState['posture'];
   surfaceLabel: string;
   inWater: boolean;
   interactionLabel: string | null;
+  interactionKind: NearestInteraction['kind'] | null;
+  interactionTargetId: string | null;
+  weaponEquipped: boolean;
+  aiming: boolean;
+  ammo: number;
+  reloading: boolean;
+  bikeSpeedKmh: number;
+  bikeLeanDeg: number;
+  bikeFallen: boolean;
   activeNpcs: Array<{ id: string; name: string; role: CharacterRole; posture: string; status: string }>;
   vehicleDamagePct: number;
   paused: boolean;
@@ -398,12 +419,13 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
   const lArm = buildArm(-1);
   const rArm = buildArm(1);
 
-  // Fictional test carbine rifle for Weapons Tester (Maya)
+  // Fictional test carbine rifle shared by Maya (weapons NPC) and Cam (when equipped)
   let weapon: THREE.Group | undefined;
   let muzzleFlash: THREE.Mesh | undefined;
-  if (role === 'weapons') {
+  if (role === 'weapons' || role === 'player') {
     weapon = new THREE.Group();
-    weapon.position.set(0.28, -0.25, -0.06);
+    weapon.position.set(0.06, -0.44, -0.05);
+    weapon.rotation.z = -Math.PI / 2;
     const body = mkBox(0.76, 0.11, 0.07, mkMat(0x1f242b, 0.36, 0.65));
     const barrel = mkBox(0.32, 0.045, 0.045, mkMat(0x475569, 0.28, 0.85));
     barrel.position.set(0.5, 0.02, 0);
@@ -417,6 +439,7 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
     muzzleFlash.position.set(0.68, 0.02, 0);
     muzzleFlash.visible = false;
     weapon.add(body, barrel, mag, muzzleFlash);
+    weapon.visible = role === 'weapons';
     rArm.add(weapon);
   }
 
@@ -529,13 +552,16 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
       lLeg.rotation.set(0, 0, swing);
       rLeg.rotation.set(0, 0, -swing);
 
+      if (weapon) weapon.visible = char.weaponEquipped;
+      if (muzzleFlash) muzzleFlash.visible = char.weaponEquipped && char.recoilKick > 0.35;
+
       if (char.carriedObjectId) {
         lArm.rotation.set(0, 0, 1.25);
         rArm.rotation.set(0, 0, 1.25);
       } else if (char.weaponEquipped) {
-        lArm.rotation.set(0.25, 0, 1.32);
-        rArm.rotation.set(-0.1, 0, 1.44 + char.recoilKick * 0.14);
-        if (muzzleFlash) muzzleFlash.visible = char.recoilKick > 0.35;
+        const adsLift = char.aiming ? 0.14 : 0;
+        lArm.rotation.set(0.25, 0, 1.32 + adsLift);
+        rArm.rotation.set(-0.1, 0, 1.44 + adsLift + char.recoilKick * 0.14);
       } else {
         lArm.rotation.set(0, 0, -swing * 0.85);
         rArm.rotation.set(0, 0, swing * 0.85);
@@ -544,8 +570,13 @@ export function createCharacterRig(role: CharacterRole, labelName: string): Char
       head.rotation.set(0, 0, -char.pitch * 0.55);
       if (firstPersonHidden) {
         pelvis.position.y = 1.48 - crouchDrop;
-        lArm.rotation.set(0, 0, 0.72 + swing * 0.12);
-        rArm.rotation.set(0, 0, 0.72 - swing * 0.12);
+        if (char.weaponEquipped) {
+          lArm.rotation.set(0.28, 0, 1.25 + (char.aiming ? 0.16 : 0));
+          rArm.rotation.set(-0.14, 0, 1.46 + (char.aiming ? 0.14 : 0) + char.recoilKick * 0.12);
+        } else {
+          lArm.rotation.set(0, 0, 0.72 + swing * 0.12);
+          rArm.rotation.set(0, 0, 0.72 - swing * 0.12);
+        }
       }
     },
     dispose: () => {
@@ -562,12 +593,15 @@ export interface RealityLabSystem {
   interactions: FacilityInteractions;
   vehicleDamage: VehicleDamageState;
   recorder: ExperimentRecorder;
+  playerBike: DirtBikeState;
   controllingVehicle: boolean;
+  controllingVehicleKind: ActiveVehicleKind;
   cameraFirstPerson: boolean;
   stepSimulation: (
     dt: number,
     camInput: CharacterMoveInput,
     vehicle: VehicleState,
+    bikeInput: DirtBikeInput,
     onWeaponShot?: (x: number, y: number, z: number) => void,
     onImpactSound?: (intensity: number) => void,
   ) => void;
@@ -582,9 +616,101 @@ export interface RealityLabSystem {
   lookCamera: (yawDelta: number, pitchDelta: number) => void;
   toggleCameraView: () => void;
   togglePosture: (mode: 'crouch' | 'prone') => void;
+  toggleWeapon: () => boolean;
+  setWeaponAiming: (active: boolean) => void;
+  setWeaponFiring: (active: boolean) => void;
+  reloadWeapon: () => boolean;
   resetExperiment: (vehicle: VehicleState) => void;
   getSnapshot: (vehicle: VehicleState) => RealityLabSnapshot;
   dispose: () => void;
+}
+
+function createDirtBikeRig(disposables: Array<{ dispose: () => void }>) {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const mkMat = (color: number, roughness = 0.55, metalness = 0.25, opts?: THREE.MeshStandardMaterialParameters) => {
+    const m = new THREE.MeshStandardMaterial({ color, roughness, metalness, ...opts });
+    disposables.push(m);
+    return m;
+  };
+  const mkMesh = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0) => {
+    disposables.push(geo);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  };
+
+  const orangeMat = mkMat(0xf97316, 0.36, 0.3);
+  const frameMat = mkMat(0x1f2937, 0.45, 0.72);
+  const seatMat = mkMat(0x111827, 0.85, 0.05);
+  const rubberMat = mkMat(0x15181c, 0.9, 0.05);
+  const rimMat = mkMat(0xd1d5db, 0.28, 0.82);
+
+  // Main chassis frame, tank, seat, exhaust (+X forward)
+  body.add(mkMesh(new THREE.BoxGeometry(1.15, 0.22, 0.24), frameMat, 0.02, 0.62, 0));
+  body.add(mkMesh(new THREE.BoxGeometry(0.46, 0.26, 0.3), orangeMat, 0.28, 0.86, 0));
+  body.add(mkMesh(new THREE.BoxGeometry(0.68, 0.14, 0.24), seatMat, -0.24, 0.88, 0));
+  body.add(mkMesh(new THREE.BoxGeometry(0.48, 0.12, 0.22), orangeMat, -0.62, 0.82, 0));
+  body.add(mkMesh(new THREE.CylinderGeometry(0.045, 0.045, 0.66, 8), rimMat, -0.46, 0.68, 0.17));
+  const muffler = body.children[body.children.length - 1];
+  muffler.rotation.z = Math.PI * 0.46;
+
+  // Engine block
+  body.add(mkMesh(new THREE.BoxGeometry(0.42, 0.34, 0.28), rimMat, 0.08, 0.48, 0));
+
+  // Rear wheel & swingarm
+  const rearWheel = new THREE.Group();
+  rearWheel.position.set(-0.74, 0.33, 0);
+  const rTire = mkMesh(new THREE.TorusGeometry(0.27, 0.075, 8, 18), rubberMat);
+  const rHub = mkMesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 10), rimMat);
+  rHub.rotation.x = Math.PI / 2;
+  rearWheel.add(rTire, rHub);
+  body.add(rearWheel);
+
+  // Steering fork pivot (+X front)
+  const forkPivot = new THREE.Group();
+  forkPivot.position.set(0.58, 0.88, 0);
+  body.add(forkPivot);
+
+  const forkL = mkMesh(new THREE.CylinderGeometry(0.032, 0.028, 0.64, 8), rimMat, 0.14, -0.26, -0.11);
+  forkL.rotation.z = -0.34;
+  const forkR = forkL.clone();
+  forkR.position.z = 0.11;
+  const handlebar = mkMesh(new THREE.CylinderGeometry(0.022, 0.022, 0.72, 8), frameMat, -0.02, 0.18, 0);
+  handlebar.rotation.x = Math.PI / 2;
+  const fender = mkMesh(new THREE.BoxGeometry(0.42, 0.06, 0.16), orangeMat, 0.26, -0.12, 0);
+  fender.rotation.z = -0.12;
+  const headlight = mkMesh(
+    new THREE.BoxGeometry(0.06, 0.12, 0.14),
+    mkMat(0xe0f2fe, 0.15, 0.1, { emissive: 0xbae6fd, emissiveIntensity: 1.5 }),
+    0.16,
+    0.04,
+    0,
+  );
+  forkPivot.add(forkL, forkR, handlebar, fender, headlight);
+
+  const frontWheel = new THREE.Group();
+  frontWheel.position.set(0.24, -0.55, 0);
+  const fTire = mkMesh(new THREE.TorusGeometry(0.29, 0.062, 8, 18), rubberMat);
+  const fHub = mkMesh(new THREE.CylinderGeometry(0.075, 0.075, 0.12, 10), rimMat);
+  fHub.rotation.x = Math.PI / 2;
+  frontWheel.add(fTire, fHub);
+  forkPivot.add(frontWheel);
+
+  // Subtle grounded contact shadow disc
+  const shGeo = new THREE.CircleGeometry(0.75, 16);
+  const shMat = new THREE.MeshBasicMaterial({ color: 0x090d12, transparent: true, opacity: 0.34, depthWrite: false });
+  disposables.push(shGeo, shMat);
+  const shadow = new THREE.Mesh(shGeo, shMat);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.025;
+  root.add(shadow);
+
+  return { root, body, forkPivot, frontWheel, rearWheel };
 }
 
 export function createRealityLabSystem(): RealityLabSystem {
@@ -597,12 +723,14 @@ export function createRealityLabSystem(): RealityLabSystem {
   const interactions = createFacilityInteractions();
   const vehicleDamage = createVehicleDamageState();
   const recorder = createExperimentRecorder();
+  const playerBike = createDirtBike('bike-player', 'cam', 1.4, -0.6, -Math.PI * 0.5);
 
-  let controllingVehicle = false;
+  let controllingVehicleKind: ActiveVehicleKind = 'none';
   let cameraFirstPerson = false;
   let nearestPrompt: NearestInteraction | null = null;
   let vehicleLookYaw = 0;
   let vehicleLookPitch = 0;
+  let weaponFiringHeld = false;
 
   // Daylight Industrial Research Facility Lighting
   const hemi = new THREE.HemisphereLight(0xcbe0f5, 0x45494f, 1.08);
@@ -810,7 +938,66 @@ export function createRealityLabSystem(): RealityLabSystem {
     group.add(rig.root);
   }
 
+  // Player Dirt Bike 3D Rig (independent two-wheel vehicle!)
+  const playerBikeRig = createDirtBikeRig(disposables);
+  group.add(playerBikeRig.root);
+
   const getCam = () => roster[0];
+
+  const fireCamWeapon = (onWeaponShot?: (x: number, y: number, z: number) => void) => {
+    const cam = getCam();
+    if (!cam.weaponEquipped || cam.inVehicle || cam.isRagdoll || cam.reloadTimer > 0 || cam.fireCooldown > 0) {
+      return;
+    }
+    if (cam.ammo <= 0) {
+      triggerCharacterReload(cam);
+      return;
+    }
+    cam.ammo -= 1;
+    cam.fireCooldown = 0.22;
+    cam.recoilKick = 1.0;
+
+    const dirX = Math.cos(cam.yaw) * Math.cos(cam.pitch);
+    const dirY = -Math.sin(cam.pitch);
+    const dirZ = Math.sin(cam.yaw) * Math.cos(cam.pitch);
+    const eyeY = cam.y + 1.5 - cam.crouchLevel * 0.55;
+
+    let bestPanel: StructuralPanel | null = null;
+    let bestDist = 48;
+    for (let i = 0; i < panels.length; i++) {
+      const p = panels[i];
+      if (p.broken) continue;
+      const toX = p.x - cam.x;
+      const toY = p.y - eyeY;
+      const toZ = p.z - cam.z;
+      const proj = toX * dirX + toY * dirY + toZ * dirZ;
+      if (proj < 0.8 || proj > bestDist) continue;
+      const closestX = cam.x + dirX * proj;
+      const closestY = eyeY + dirY * proj;
+      const closestZ = cam.z + dirZ * proj;
+      const hitTolX = Math.max(p.w, p.d) * 0.55 + 0.35;
+      const hitTolY = p.h * 0.58 + 0.35;
+      if (Math.abs(closestX - p.x) <= hitTolX && Math.abs(closestZ - p.z) <= hitTolX && Math.abs(closestY - p.y) <= hitTolY) {
+        bestDist = proj;
+        bestPanel = p;
+      }
+    }
+
+    if (bestPanel) {
+      const res = applyMaterialImpact(panels, bestPanel, 34, dirX, dirZ, 'cam-carbine', debris);
+      recorder.metrics.collisionEvents += 1;
+      if (res.broke) {
+        recorder.metrics.structuralFailures += 1 + res.collapsedNeighbors;
+      }
+      onWeaponShot?.(bestPanel.x, bestPanel.y, bestPanel.z);
+    } else {
+      onWeaponShot?.(cam.x + dirX * 14, eyeY + dirY * 14, cam.z + dirZ * 14);
+    }
+
+    if (cam.ammo <= 0) {
+      triggerCharacterReload(cam);
+    }
+  };
 
   const stepNpcBrain = (
     npc: CharacterState,
@@ -823,8 +1010,8 @@ export function createRealityLabSystem(): RealityLabSystem {
     if (npc.isRagdoll || npc.recoveryTimer > 0) return input;
 
     if (npc.role === 'companion') {
-      // Elena: Follows Cam naturally, catches up when behind, shares vehicle when Cam drives!
-      if (cam.inVehicle) {
+      // Elena: Follows Cam naturally, catches up when behind, rides passenger inside VX-01 car!
+      if (controllingVehicleKind === 'vx01') {
         npc.inVehicle = true;
         npc.vehicleSeat = 'passenger';
         npc.statusText = 'Riding with Cam';
@@ -833,7 +1020,7 @@ export function createRealityLabSystem(): RealityLabSystem {
         npc.y = vehicle.y;
         return input;
       }
-      if (npc.inVehicle && !cam.inVehicle) {
+      if (npc.inVehicle) {
         npc.inVehicle = false;
         npc.vehicleSeat = 'none';
         npc.x = vehicle.x - Math.sin(vehicle.heading) * 2.2;
@@ -855,8 +1042,8 @@ export function createRealityLabSystem(): RealityLabSystem {
     }
 
     if (npc.role === 'driver') {
-      // Marcus: Autonomously drives VX-01 around central testing loop when Cam isn't driving
-      if (controllingVehicle) {
+      // Marcus: Autonomously drives VX-01 around central testing loop when Cam isn't driving it
+      if (controllingVehicleKind === 'vx01') {
         if (npc.inVehicle) {
           npc.inVehicle = false;
           npc.vehicleSeat = 'none';
@@ -1000,10 +1187,12 @@ export function createRealityLabSystem(): RealityLabSystem {
     interactions,
     vehicleDamage,
     recorder,
-    get controllingVehicle() { return controllingVehicle; },
+    get controllingVehicle() { return controllingVehicleKind !== 'none'; },
+    get controllingVehicleKind() { return controllingVehicleKind; },
     get cameraFirstPerson() { return cameraFirstPerson; },
+    playerBike,
 
-    stepSimulation: (rawDt, camInput, vehicle, onWeaponShot, onImpactSound) => {
+    stepSimulation: (rawDt, camInput, vehicle, bikeInput, onWeaponShot, onImpactSound) => {
       if (recorder.paused) return;
 
       // Replay playback overrides live physics with recorded snapshots
@@ -1032,19 +1221,42 @@ export function createRealityLabSystem(): RealityLabSystem {
       const dt = Math.min(0.05, Math.max(0.001, rawDt)) * recorder.speedScale;
       const cam = getCam();
 
-      // Update Cam locomotion or seated position
-      if (controllingVehicle) {
+      // Step independent player dirt bike physics
+      if (controllingVehicleKind === 'dirtbike') {
+        const bikeEv = stepDirtBikePhysics(playerBike, bikeInput, dt);
+        if (bikeEv.landedHard) onImpactSound?.(0.32);
+        if (bikeEv.tippedOver) onImpactSound?.(0.45);
+      } else {
+        // Gentle coast when unmounted so bike settles cleanly
+        stepDirtBikePhysics(playerBike, { throttle: 0, brake: 0.35, steer: 0, lean: 0 }, dt);
+      }
+
+      // Update Cam locomotion or seated position inside VX-01 or on Dirt Bike
+      if (controllingVehicleKind === 'vx01') {
         cam.inVehicle = true;
         cam.vehicleSeat = 'driver';
+        cam.aiming = false;
         cam.x = vehicle.x;
         cam.y = vehicle.y;
         cam.z = vehicle.z;
         cam.yaw = vehicle.heading;
         cam.statusText = 'Driving VX-01';
+      } else if (controllingVehicleKind === 'dirtbike') {
+        cam.inVehicle = true;
+        cam.vehicleSeat = 'driver';
+        cam.aiming = false;
+        cam.x = playerBike.x;
+        cam.y = playerBike.y;
+        cam.z = playerBike.z;
+        cam.yaw = playerBike.heading;
+        cam.statusText = 'Riding Dirt Bike';
       } else {
         cam.inVehicle = false;
         cam.vehicleSeat = 'none';
         stepCharacterPhysics(cam, camInput, dt);
+        if (weaponFiringHeld && cam.weaponEquipped) {
+          fireCamWeapon(onWeaponShot);
+        }
       }
 
       // Autonomous NPCs (all 4 permanent testers share the same physics & rig pipeline!)
@@ -1119,15 +1331,17 @@ export function createRealityLabSystem(): RealityLabSystem {
       recorder.metrics.damagePct = vehicleDamage.totalDamagePct;
       recorder.metrics.stabilityWarning = vehicleDamage.suspension > 0.65 || activeDebris > 105;
 
-      // Update contextual interaction prompt for Cam
+      // Update contextual interaction prompt for Cam (VX-01 car OR player dirt bike)
       nearestPrompt = findNearestInteraction(
         cam.x,
         cam.z,
         cam.carriedObjectId,
         vehicle.x,
         vehicle.z,
-        controllingVehicle,
+        controllingVehicleKind !== 'none',
         interactions,
+        { x: playerBike.x, z: playerBike.z },
+        controllingVehicleKind === 'dirtbike' ? 'bike-player' : 'vx01',
       );
 
       recordExperimentFrame(recorder, dt, roster, vehicle, vehicleDamage, panels);
@@ -1202,12 +1416,21 @@ export function createRealityLabSystem(): RealityLabSystem {
       debrisMesh.instanceMatrix.needsUpdate = true;
       if (debrisMesh.instanceColor) debrisMesh.instanceColor.needsUpdate = true;
 
+      // Sync independent player Dirt Bike 3D visual rig
+      playerBikeRig.root.position.set(playerBike.x, playerBike.y, playerBike.z);
+      playerBikeRig.root.rotation.set(0, -playerBike.heading, 0);
+      playerBikeRig.body.position.y = -(playerBike.frontSuspension + playerBike.rearSuspension) * 0.08;
+      playerBikeRig.body.rotation.set(playerBike.leanAngle, 0, playerBike.pitch);
+      playerBikeRig.forkPivot.rotation.set(0, -playerBike.steerAngle, 0);
+      playerBikeRig.frontWheel.rotation.z = -playerBike.wheelSpin;
+      playerBikeRig.rearWheel.rotation.z = -playerBike.wheelSpin;
+
       // Sync Cam + 4 permanent NPC rigs
       for (const ch of roster) {
         const rig = charRigs.get(ch.id);
         if (!rig) continue;
         if (ch.role === 'player') {
-          rig.setFirstPerson(cameraFirstPerson && !controllingVehicle);
+          rig.setFirstPerson(cameraFirstPerson && controllingVehicleKind === 'none');
         }
         rig.update(ch, elapsedTime);
       }
@@ -1243,50 +1466,74 @@ export function createRealityLabSystem(): RealityLabSystem {
         return;
       }
 
-      if (controllingVehicle) {
-        const cosH = Math.cos(vehicle.heading);
-        const sinH = Math.sin(vehicle.heading);
-        const lookYaw = vehicle.heading + vehicleLookYaw;
-        const lookCos = Math.cos(lookYaw);
-        const lookSin = Math.sin(lookYaw);
+      if (controllingVehicleKind === 'vx01' || controllingVehicleKind === 'dirtbike') {
+        const isBike = controllingVehicleKind === 'dirtbike';
+        const tx = isBike ? playerBike.x : vehicle.x;
+        const ty = isBike ? playerBike.y : vehicle.y;
+        const tz = isBike ? playerBike.z : vehicle.z;
+        const baseHeading = isBike ? playerBike.heading : vehicle.heading;
+        const orbitYaw = baseHeading + vehicleLookYaw;
+        const lookCos = Math.cos(orbitYaw);
+        const lookSin = Math.sin(orbitYaw);
+        const hCos = Math.cos(baseHeading);
+        const hSin = Math.sin(baseHeading);
         if (cameraFirstPerson) {
-          camera.position.set(vehicle.x + cosH * 0.25, vehicle.y + 1.18, vehicle.z + sinH * 0.25);
+          const eyeH = isBike ? 1.48 : 1.18;
+          camera.position.set(tx + hCos * 0.25, ty + eyeH, tz + hSin * 0.25);
           camera.lookAt(
-            vehicle.x + lookCos * 22,
-            vehicle.y + 1.05 - vehicleLookPitch * 12,
-            vehicle.z + lookSin * 22,
+            tx + lookCos * 22,
+            ty + eyeH - 0.1 - vehicleLookPitch * 12,
+            tz + lookSin * 22,
           );
+          camera.fov = 72;
         } else {
-          const dist = 7.4 * camDistanceScale;
-          const desired = new THREE.Vector3(vehicle.x - cosH * dist, vehicle.y + 2.85, vehicle.z - sinH * dist);
+          const dist = (isBike ? 5.2 : 7.4) * camDistanceScale;
+          const height = isBike ? 2.25 : 2.85;
+          const desired = new THREE.Vector3(
+            tx - lookCos * dist,
+            ty + height + vehicleLookPitch * 2.2,
+            tz - lookSin * dist,
+          );
           camera.position.lerp(desired, k);
           camera.lookAt(
-            vehicle.x + lookCos * 4.5,
-            vehicle.y + 1.05 - vehicleLookPitch * 4,
-            vehicle.z + lookSin * 4.5,
+            tx + lookCos * 2.8,
+            ty + (isBike ? 1.1 : 1.05) - vehicleLookPitch * 3.0,
+            tz + lookSin * 2.8,
           );
+          camera.fov = 66;
         }
+        camera.updateProjectionMatrix();
         return;
       }
 
-      // On-foot Cam Third-Person / First-Person
+      // On-foot Cam Third-Person / First-Person (smooth ADS zoom when aiming!)
       const cosY = Math.cos(cam.yaw);
       const sinY = Math.sin(cam.yaw);
+      const targetFov = cam.aiming && cam.weaponEquipped ? 48 : 65;
+      if (Math.abs(camera.fov - targetFov) > 0.2) {
+        camera.fov += (targetFov - camera.fov) * k;
+        camera.updateProjectionMatrix();
+      }
       if (cameraFirstPerson) {
         const eyeH = cam.isRagdoll ? 0.55 : 1.66 - cam.crouchLevel * 0.62;
         camera.position.set(cam.x + cosY * 0.14, cam.y + eyeH, cam.z + sinY * 0.14);
         camera.lookAt(cam.x + cosY * 18, cam.y + eyeH - cam.pitch * 6, cam.z + sinY * 18);
       } else {
-        const dist = 5.4 * camDistanceScale;
-        const height = 2.75 - cam.crouchLevel * 0.45;
-        const desiredX = Math.max(FACILITY_BOUNDS.minX + 1.5, Math.min(FACILITY_BOUNDS.maxX - 1.5, cam.x - cosY * dist));
-        const desiredZ = Math.max(FACILITY_BOUNDS.minZ + 1.5, Math.min(FACILITY_BOUNDS.maxZ - 1.5, cam.z - sinY * dist));
+        const armed = cam.weaponEquipped && !cam.isRagdoll;
+        const dist = (armed ? (cam.aiming ? 2.8 : 4.2) : 5.4) * camDistanceScale;
+        const height = (armed ? (cam.aiming ? 1.82 : 2.15) : 2.75) - cam.crouchLevel * 0.45;
+        // Over-the-right-shoulder offset when armed so crosshair never sits behind Cam's head
+        const shoulderSide = armed ? (cam.aiming ? 0.72 : 0.66) : 0;
+        const rightX = -sinY * shoulderSide;
+        const rightZ = cosY * shoulderSide;
+        const desiredX = Math.max(FACILITY_BOUNDS.minX + 1.5, Math.min(FACILITY_BOUNDS.maxX - 1.5, cam.x - cosY * dist + rightX));
+        const desiredZ = Math.max(FACILITY_BOUNDS.minZ + 1.5, Math.min(FACILITY_BOUNDS.maxZ - 1.5, cam.z - sinY * dist + rightZ));
         const desired = new THREE.Vector3(desiredX, cam.y + height, desiredZ);
         camera.position.lerp(desired, k);
         camera.lookAt(
-          cam.x + cosY * 3.2,
-          cam.y + 1.25 - cam.crouchLevel * 0.35 - cam.pitch * 4,
-          cam.z + sinY * 3.2,
+          cam.x + cosY * (armed ? 10 : 3.2) + rightX * (armed ? 1.05 : 0),
+          cam.y + (armed ? 1.48 : 1.25) - cam.crouchLevel * 0.35 - cam.pitch * (armed ? 6.5 : 4),
+          cam.z + sinY * (armed ? 10 : 3.2) + rightZ * (armed ? 1.05 : 0),
         );
       }
 
@@ -1303,14 +1550,23 @@ export function createRealityLabSystem(): RealityLabSystem {
 
     tryInteract: (vehicle) => {
       const cam = getCam();
-      if (controllingVehicle) {
-        controllingVehicle = false;
+      if (controllingVehicleKind !== 'none') {
+        const exitedKind = controllingVehicleKind;
+        controllingVehicleKind = 'none';
         cam.inVehicle = false;
         cam.vehicleSeat = 'none';
         vehicleLookYaw = 0;
         vehicleLookPitch = 0;
+        weaponFiringHeld = false;
+        if (exitedKind === 'dirtbike') {
+          cam.x = playerBike.x - Math.sin(playerBike.heading) * 1.45;
+          cam.z = playerBike.z + Math.cos(playerBike.heading) * 1.45;
+          cam.yaw = playerBike.heading;
+          return 'Exited Dirt Bike';
+        }
         cam.x = vehicle.x - Math.sin(vehicle.heading) * 2.2;
         cam.z = vehicle.z + Math.cos(vehicle.heading) * 2.2;
+        cam.yaw = vehicle.heading;
         return 'Exited VX-01';
       }
       if (cam.carriedObjectId) {
@@ -1326,9 +1582,15 @@ export function createRealityLabSystem(): RealityLabSystem {
       }
       if (!nearestPrompt) return null;
       if (nearestPrompt.kind === 'vehicle') {
-        controllingVehicle = true;
+        weaponFiringHeld = false;
+        cam.aiming = false;
         vehicleLookYaw = 0;
         vehicleLookPitch = 0;
+        if (nearestPrompt.id === 'bike-player') {
+          controllingVehicleKind = 'dirtbike';
+          return 'Riding Dirt Bike';
+        }
+        controllingVehicleKind = 'vx01';
         return 'Driving VX-01';
       }
       if (nearestPrompt.kind === 'door') {
@@ -1366,9 +1628,9 @@ export function createRealityLabSystem(): RealityLabSystem {
     },
 
     lookCamera: (yawDelta, pitchDelta) => {
-      if (controllingVehicle) {
+      if (controllingVehicleKind !== 'none') {
         vehicleLookYaw = wrapAngle(vehicleLookYaw + yawDelta);
-        vehicleLookPitch = Math.max(-0.65, Math.min(0.65, vehicleLookPitch + pitchDelta));
+        vehicleLookPitch = Math.max(-0.55, Math.min(0.55, vehicleLookPitch + pitchDelta));
         return;
       }
       applyCharacterLook(getCam(), yawDelta, pitchDelta);
@@ -1384,6 +1646,29 @@ export function createRealityLabSystem(): RealityLabSystem {
       }
     },
 
+    toggleWeapon: () => {
+      const equipped = toggleCharacterWeapon(getCam());
+      if (!equipped) weaponFiringHeld = false;
+      return equipped;
+    },
+
+    setWeaponAiming: (active) => {
+      const cam = getCam();
+      if (!cam.weaponEquipped || cam.inVehicle) {
+        cam.aiming = false;
+        return;
+      }
+      cam.aiming = active;
+    },
+
+    setWeaponFiring: (active) => {
+      weaponFiringHeld = active;
+    },
+
+    reloadWeapon: () => {
+      return triggerCharacterReload(getCam());
+    },
+
     resetExperiment: (vehicle) => {
       const fresh = createInitialRoster();
       roster.splice(0, roster.length, ...fresh);
@@ -1391,8 +1676,12 @@ export function createRealityLabSystem(): RealityLabSystem {
       resetFacilityInteractions(interactions);
       resetVehicleDamageState(vehicleDamage);
       resetExperimentRecorder(recorder);
+      resetDirtBike(playerBike, 1.4, -0.6, -Math.PI * 0.5);
       for (const d of debris) d.active = false;
-      controllingVehicle = false;
+      controllingVehicleKind = 'none';
+      vehicleLookYaw = 0;
+      vehicleLookPitch = 0;
+      weaponFiringHeld = false;
       vehicle.x = 6;
       vehicle.z = 0;
       vehicle.y = 0;
@@ -1405,15 +1694,37 @@ export function createRealityLabSystem(): RealityLabSystem {
 
     getSnapshot: (vehicle): RealityLabSnapshot => {
       const cam = getCam();
-      const terr = sampleFacilityTerrain(controllingVehicle ? vehicle.x : cam.x, controllingVehicle ? vehicle.z : cam.z);
+      const activeX =
+        controllingVehicleKind === 'vx01'
+          ? vehicle.x
+          : controllingVehicleKind === 'dirtbike'
+            ? playerBike.x
+            : cam.x;
+      const activeZ =
+        controllingVehicleKind === 'vx01'
+          ? vehicle.z
+          : controllingVehicleKind === 'dirtbike'
+            ? playerBike.z
+            : cam.z;
+      const terr = sampleFacilityTerrain(activeX, activeZ);
       const endT = recorder.frames.length > 0 ? recorder.frames[recorder.frames.length - 1].t : 0;
       return {
-        controllingVehicle,
+        controllingVehicle: controllingVehicleKind !== 'none',
+        controllingVehicleKind,
         cameraFirstPerson,
         posture: cam.posture,
         surfaceLabel: terr.spec.label,
         inWater: terr.inWater,
         interactionLabel: nearestPrompt?.label ?? null,
+        interactionKind: nearestPrompt?.kind ?? null,
+        interactionTargetId: nearestPrompt?.id ?? null,
+        weaponEquipped: cam.weaponEquipped,
+        aiming: cam.aiming,
+        ammo: cam.ammo,
+        reloading: cam.reloadTimer > 0,
+        bikeSpeedKmh: Math.round(playerBike.speedAbs * 3.6),
+        bikeLeanDeg: Math.round((playerBike.leanAngle * 180) / Math.PI),
+        bikeFallen: playerBike.fallen,
         activeNpcs: roster.slice(1).map((n) => ({
           id: n.id,
           name: n.name,

@@ -103,7 +103,7 @@ body,
 .lab-action-btn[data-active="true"] {
   transform: scale(0.94);
   border-color: rgba(255, 255, 255, 0.82);
-  background-color: rgba(16, 185, 129, 0.9);
+  background-color: rgba(16, 185, 129, 0.9) !important;
   filter: brightness(1.2) saturate(1.15);
 }
 

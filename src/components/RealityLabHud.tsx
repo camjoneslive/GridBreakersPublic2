@@ -4,6 +4,7 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   FlaskConical,
   Pause,
   Play,
@@ -33,6 +34,10 @@ interface RealityLabHudProps {
   onVirtualMove: (fwd: number, right: number, sprint: boolean) => void;
   onVirtualJump: (active: boolean) => void;
   onLook: (deltaX: number, deltaY: number) => void;
+  onToggleWeapon: () => void;
+  onSetAim: (active: boolean) => void;
+  onSetFire: (active: boolean) => void;
+  onReload: () => void;
   touchSettings: Pick<
     GameSettings,
     | 'touchButtonOpacity'
@@ -56,6 +61,7 @@ interface HoldActionProps {
   label: string;
   size: number;
   opacity: number;
+  bgRgb?: string;
   className?: string;
   onChange: (active: boolean) => void;
   children: React.ReactNode;
@@ -65,6 +71,7 @@ const HoldAction: React.FC<HoldActionProps> = ({
   label,
   size,
   opacity,
+  bgRgb = '11, 18, 24',
   className = '',
   onChange,
   children,
@@ -139,7 +146,7 @@ const HoldAction: React.FC<HoldActionProps> = ({
       style={{
         width: size,
         height: size,
-        backgroundColor: `rgba(11, 18, 24, ${opacity})`,
+        backgroundColor: `rgba(${bgRgb}, ${opacity})`,
       }}
     >
       {children}
@@ -165,6 +172,10 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
   onVirtualMove,
   onVirtualJump,
   onLook,
+  onToggleWeapon,
+  onSetAim,
+  onSetFire,
+  onReload,
   touchSettings,
 }) => {
   const [labDrawerOpen, setLabDrawerOpen] = useState(false);
@@ -197,11 +208,23 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
     syncMovement();
   }, [syncMovement]);
 
+  const onSetAimRef = useRef(onSetAim);
+  onSetAimRef.current = onSetAim;
+  const onSetFireRef = useRef(onSetFire);
+  onSetFireRef.current = onSetFire;
+
+  const isCrouching = snap.posture === 'crouch' || snap.posture === 'kneel';
+  const isProne = snap.posture === 'prone' || snap.posture === 'crawl';
+
   useEffect(() => {
     const resetPointers = () => {
       resetJoystick();
       lookPointersRef.current.clear();
+      movementRef.current.sprint = false;
+      syncMovement();
       onVirtualJumpRef.current(false);
+      onSetAimRef.current(false);
+      onSetFireRef.current(false);
     };
     const onVisibilityChange = () => {
       if (document.hidden) resetPointers();
@@ -213,7 +236,25 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       resetPointers();
     };
-  }, [resetJoystick]);
+  }, [resetJoystick, syncMovement]);
+
+  // Clear stuck virtual movement/look/action inputs on drawer toggle or vehicle enter/exit
+  useEffect(() => {
+    resetJoystick();
+    movementRef.current.sprint = false;
+    syncMovement();
+    lookPointersRef.current.clear();
+    onVirtualJumpRef.current(false);
+    onSetAimRef.current(false);
+    onSetFireRef.current(false);
+  }, [labDrawerOpen, snap.controllingVehicleKind, resetJoystick, syncMovement]);
+
+  useEffect(() => {
+    if (!snap.weaponEquipped) {
+      onSetAimRef.current(false);
+      onSetFireRef.current(false);
+    }
+  }, [snap.weaponEquipped]);
 
   const updateJoystick = (clientX: number, clientY: number) => {
     const base = joystickRef.current;
@@ -307,7 +348,7 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
     >
       {showTouchControls && !labDrawerOpen && (
         <div
-          className="lab-look-region absolute right-0 top-[15%] z-[1] h-[85%] w-[54%]"
+          className="lab-look-region pointer-events-auto absolute right-0 top-[15%] z-[1] h-[85%] w-[54%]"
           aria-label="Touch camera look area"
           onPointerDown={handleLookDown}
           onPointerMove={handleLookMove}
@@ -315,14 +356,31 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
           onPointerCancel={handleLookEnd}
           onLostPointerCapture={handleLookEnd}
         >
-          <span className="pointer-events-none absolute right-3 top-1/2 rounded-full border border-white/10 bg-[#0b1218]/20 px-2 py-1 text-[9px] font-semibold tracking-[0.18em] text-white/35">
+          <span className="pointer-events-none absolute right-3 top-6 rounded-full border border-white/10 bg-[#0b1218]/25 px-2 py-1 text-[9px] font-semibold tracking-[0.18em] text-white/40">
             LOOK
           </span>
         </div>
       )}
 
+      {!snap.controllingVehicle && snap.weaponEquipped && !labDrawerOpen && (
+        <div
+          className="pointer-events-none fixed inset-0 z-[5] flex items-center justify-center"
+          aria-hidden="true"
+        >
+          <div
+            className={`relative rounded-full transition-all duration-100 ${
+              snap.aiming
+                ? 'h-5 w-5 border border-sky-300/95 shadow-[0_0_8px_rgba(56,189,248,0.55)]'
+                : 'h-8 w-8 border border-white/55'
+            }`}
+          >
+            <span className="absolute left-1/2 top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-amber-300" />
+          </div>
+        </div>
+      )}
+
       {/* Top Perimeter Bar */}
-      <div className="flex items-start justify-between gap-2 p-2 sm:p-3">
+      <div className="relative z-10 flex items-start justify-between gap-2 p-2 sm:p-3">
         <div className="flex flex-col gap-1.5">
           <div className="rounded-lg border border-emerald-400/35 bg-[#0b1218]/86 px-3 py-1.5 min-w-[168px]">
             <div className="flex items-center gap-1.5 text-[9px] font-semibold tracking-widest text-emerald-300 uppercase">
@@ -330,13 +388,23 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
               <span>Reality Lab</span>
             </div>
             <div className="font-display font-bold text-lg leading-tight text-white">
-              {snap.controllingVehicle ? 'Driving VX-01' : `Cam · ${snap.posture.toUpperCase()}`}
+              {snap.controllingVehicleKind === 'vx01'
+                ? 'Driving VX-01'
+                : snap.controllingVehicleKind === 'dirtbike'
+                  ? `Dirt Bike · ${snap.bikeSpeedKmh} km/h`
+                  : `Cam · ${snap.posture.toUpperCase()}`}
             </div>
             <div className="flex items-center justify-between text-[10px] font-mono-num text-slate-300">
               <span>{snap.inWater ? 'Water Basin' : snap.surfaceLabel}</span>
-              <span className={snap.vehicleDamagePct > 0 ? 'text-amber-300' : 'text-slate-400'}>
-                DMG {snap.vehicleDamagePct}%
-              </span>
+              {snap.controllingVehicleKind === 'dirtbike' ? (
+                <span className={snap.bikeFallen ? 'text-red-300 font-semibold' : 'text-amber-300'}>
+                  {snap.bikeFallen ? 'FALLEN' : `LEAN ${snap.bikeLeanDeg > 0 ? '+' : ''}${snap.bikeLeanDeg}°`}
+                </span>
+              ) : (
+                <span className={snap.vehicleDamagePct > 0 ? 'text-amber-300' : 'text-slate-400'}>
+                  DMG {snap.vehicleDamagePct}%
+                </span>
+              )}
             </div>
           </div>
 
@@ -393,7 +461,7 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
 
       {/* Collapsible Experiment & NPC Roster Panel */}
       {labDrawerOpen && (
-        <aside className="pointer-events-auto fixed right-2 sm:right-3 top-14 w-[248px] rounded-xl border border-white/15 bg-[#0b1218]/92 p-3 space-y-3 shadow-2xl max-h-[72dvh] overflow-y-auto text-xs">
+        <aside className="pointer-events-auto fixed right-2 sm:right-3 top-14 z-30 w-[248px] rounded-xl border border-white/15 bg-[#0b1218] p-3 space-y-3 shadow-2xl max-h-[76dvh] overflow-y-auto text-xs">
           <section className="space-y-1.5">
             <div className="text-[10px] font-semibold uppercase tracking-widest text-slate-300">
               Experiment Controls
@@ -508,7 +576,7 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
         </aside>
       )}
 
-      {showTouchControls && !snap.controllingVehicle && (
+      {showTouchControls && !labDrawerOpen && !snap.controllingVehicle && (
         <>
           <div
             ref={joystickRef}
@@ -536,7 +604,8 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
             <div className="pointer-events-none absolute left-1/2 top-1/2 h-[52%] w-[2px] -translate-x-1/2 -translate-y-1/2 bg-white/15" />
             <div
               ref={joystickPuckRef}
-              className="lab-joystick-puck pointer-events-none absolute left-1/2 top-1/2 flex h-[42%] w-[42%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-emerald-100/85 bg-gradient-to-b from-emerald-500/90 to-emerald-800/90 shadow-[0_4px_14px_rgba(16,185,129,0.5)]"
+              className="lab-joystick-puck pointer-events-none absolute left-1/2 top-1/2 flex h-[42%] w-[42%] items-center justify-center rounded-full border-2 border-emerald-100/85 bg-gradient-to-b from-emerald-500/90 to-emerald-800/90 shadow-[0_4px_14px_rgba(16,185,129,0.5)]"
+              style={{ transform: 'translate3d(-50%, -50%, 0)' }}
             >
               <span className="h-[34%] w-[34%] rounded-full bg-white/80" />
             </div>
@@ -546,7 +615,7 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
           </div>
 
           <div
-            className="pointer-events-none fixed z-20 grid grid-cols-2 gap-2"
+            className="pointer-events-none fixed z-20 flex flex-col items-end gap-1.5"
             style={{
               right: 'calc(max(12px, env(safe-area-inset-right)) + 6px)',
               bottom: 'calc(max(12px, env(safe-area-inset-bottom)) + 8px)',
@@ -557,75 +626,170 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
                 type="button"
                 data-testid="lab-interact-btn"
                 onClick={onInteract}
-                className="lab-action-btn pointer-events-auto flex items-center justify-center rounded-2xl border border-amber-300/60 bg-[#1a1409]/90 px-2 text-center font-display text-[10px] font-bold uppercase tracking-wide text-amber-100 shadow-lg shadow-black/40"
-                style={{
-                  width: touchSettings.touchButtonSize,
-                  height: touchSettings.touchButtonSize,
-                  opacity: touchSettings.touchButtonOpacity,
-                }}
+                className="lab-action-btn pointer-events-auto flex min-h-[36px] items-center justify-center rounded-xl border border-amber-300/65 bg-[#1a1409]/92 px-3 py-1 text-center font-display text-xs font-bold uppercase tracking-wide text-amber-100 shadow-lg shadow-black/40"
+                style={{ opacity: Math.min(1, touchSettings.touchButtonOpacity + 0.08) }}
               >
                 {snap.interactionLabel}
               </button>
             )}
-            <HoldAction
-              label="Jump"
-              size={touchSettings.touchButtonSize}
-              opacity={touchSettings.touchButtonOpacity}
-              className="border-sky-200/45"
-              onChange={onVirtualJump}
-            >
-              <span className="text-sm font-bold">JUMP</span>
-              <ChevronUp className="h-4 w-4" />
-            </HoldAction>
-            <HoldAction
-              label="Sprint"
-              size={touchSettings.touchButtonSize}
-              opacity={touchSettings.touchButtonOpacity}
-              className="border-emerald-200/45"
-              onChange={handleSprint}
-            >
-              <span className="text-sm font-bold">SPRINT</span>
-              <span className="text-[9px] uppercase tracking-wider text-emerald-100/80">Hold</span>
-            </HoldAction>
-            <button
-              type="button"
-              onClick={onToggleCrouch}
-              aria-label="Toggle crouch"
-              className="lab-action-btn pointer-events-auto flex flex-col items-center justify-center rounded-2xl border border-white/25 text-white shadow-lg shadow-black/40"
-              style={{
-                width: touchSettings.touchButtonSize,
-                height: touchSettings.touchButtonSize,
-                backgroundColor: `rgba(11, 18, 24, ${touchSettings.touchButtonOpacity})`,
-              }}
-            >
-              <span className="text-xs font-bold">CROUCH</span>
-            </button>
-            <button
-              type="button"
-              onClick={onToggleProne}
-              aria-label="Toggle prone"
-              className="lab-action-btn pointer-events-auto flex flex-col items-center justify-center rounded-2xl border border-white/25 text-white shadow-lg shadow-black/40"
-              style={{
-                width: touchSettings.touchButtonSize,
-                height: touchSettings.touchButtonSize,
-                backgroundColor: `rgba(11, 18, 24, ${touchSettings.touchButtonOpacity})`,
-              }}
-            >
-              <span className="text-xs font-bold">PRONE</span>
-            </button>
+
+            {/* Compact Contextual Weapon Cluster (keeps center screen unobstructed on 667x375) */}
+            {snap.weaponEquipped ? (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="lab-reload-btn"
+                  onClick={onReload}
+                  aria-label="Reload weapon"
+                  className="lab-action-btn pointer-events-auto flex h-[34px] items-center justify-center gap-1 rounded-xl border border-sky-300/50 bg-[#0b1218]/86 px-2 text-white shadow-lg"
+                  style={{
+                    width: touchSettings.touchButtonSize,
+                    opacity: Math.min(1, touchSettings.touchButtonOpacity + 0.08),
+                  }}
+                >
+                  <span className="text-[9px] font-bold leading-none">
+                    {snap.reloading ? '...' : 'RLD'}
+                  </span>
+                  <span className="font-mono-num text-[9px] text-sky-200 leading-none">
+                    {snap.ammo}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="lab-weapon-toggle"
+                  data-active="true"
+                  onClick={onToggleWeapon}
+                  aria-label="Holster rifle"
+                  className="lab-action-btn pointer-events-auto flex h-[34px] items-center justify-center rounded-xl border border-amber-300/80 px-2 text-amber-100 shadow-lg"
+                  style={{
+                    width: touchSettings.touchButtonSize,
+                    opacity: Math.min(1, touchSettings.touchButtonOpacity + 0.08),
+                  }}
+                >
+                  <span className="text-[9px] font-bold tracking-wide">HOLSTER</span>
+                </button>
+                <HoldAction
+                  label="Aim down sights"
+                  size={touchSettings.touchButtonSize}
+                  opacity={Math.min(1, touchSettings.touchButtonOpacity + 0.08)}
+                  bgRgb="12, 34, 58"
+                  className={`border-sky-300/65 ${snap.aiming ? 'ring-2 ring-sky-300' : ''}`}
+                  onChange={onSetAim}
+                >
+                  <Crosshair className="h-4 w-4 text-sky-200" />
+                  <span className="text-[9px] font-bold tracking-wider">ADS</span>
+                </HoldAction>
+                <HoldAction
+                  label="Fire weapon"
+                  size={touchSettings.touchButtonSize}
+                  opacity={Math.min(1, touchSettings.touchButtonOpacity + 0.14)}
+                  bgRgb="154, 52, 18"
+                  className="border-orange-300/85"
+                  onChange={onSetFire}
+                >
+                  <span className="text-xs font-extrabold tracking-wide text-orange-100">FIRE</span>
+                </HoldAction>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="lab-weapon-toggle"
+                data-active="false"
+                onClick={onToggleWeapon}
+                aria-label="Equip rifle"
+                className="lab-action-btn pointer-events-auto flex h-[36px] items-center justify-center rounded-xl border border-white/30 bg-[#0b1218]/86 px-3 text-white shadow-lg"
+                style={{
+                  minWidth: touchSettings.touchButtonSize,
+                  opacity: Math.min(1, touchSettings.touchButtonOpacity + 0.08),
+                }}
+              >
+                <span className="text-[10px] font-bold tracking-wide">RIFLE</span>
+              </button>
+            )}
+
+            {/* Locomotion Action Grid */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <HoldAction
+                label="Jump"
+                size={touchSettings.touchButtonSize}
+                opacity={touchSettings.touchButtonOpacity}
+                className="border-sky-200/45"
+                onChange={onVirtualJump}
+              >
+                <span className="text-xs font-bold">JUMP</span>
+                <ChevronUp className="h-3.5 w-3.5" />
+              </HoldAction>
+              <HoldAction
+                label="Sprint"
+                size={touchSettings.touchButtonSize}
+                opacity={touchSettings.touchButtonOpacity}
+                className="border-emerald-200/45"
+                onChange={handleSprint}
+              >
+                <span className="text-xs font-bold">SPRINT</span>
+                <span className="text-[8px] uppercase tracking-wider text-emerald-100/80">Hold</span>
+              </HoldAction>
+              <button
+                type="button"
+                data-active={String(isCrouching)}
+                onClick={onToggleCrouch}
+                aria-label="Toggle crouch"
+                className={`lab-action-btn pointer-events-auto flex flex-col items-center justify-center rounded-2xl border shadow-lg shadow-black/40 ${
+                  isCrouching
+                    ? 'border-emerald-300/85 bg-emerald-600/40 text-emerald-100'
+                    : 'border-white/25 text-white'
+                }`}
+                style={{
+                  width: touchSettings.touchButtonSize,
+                  height: Math.max(40, Math.round(touchSettings.touchButtonSize * 0.78)),
+                  backgroundColor: isCrouching
+                    ? undefined
+                    : `rgba(11, 18, 24, ${touchSettings.touchButtonOpacity})`,
+                }}
+              >
+                <span className="text-[11px] font-bold">CROUCH</span>
+              </button>
+              <button
+                type="button"
+                data-active={String(isProne)}
+                onClick={onToggleProne}
+                aria-label="Toggle prone"
+                className={`lab-action-btn pointer-events-auto flex flex-col items-center justify-center rounded-2xl border shadow-lg shadow-black/40 ${
+                  isProne
+                    ? 'border-emerald-300/85 bg-emerald-600/40 text-emerald-100'
+                    : 'border-white/25 text-white'
+                }`}
+                style={{
+                  width: touchSettings.touchButtonSize,
+                  height: Math.max(40, Math.round(touchSettings.touchButtonSize * 0.78)),
+                  backgroundColor: isProne
+                    ? undefined
+                    : `rgba(11, 18, 24, ${touchSettings.touchButtonOpacity})`,
+                }}
+              >
+                <span className="text-[11px] font-bold">PRONE</span>
+              </button>
+            </div>
           </div>
         </>
       )}
 
       {showTouchControls && snap.controllingVehicle && (
-        <button
-          type="button"
-          data-testid="lab-interact-btn"
-          onClick={onInteract}
-          className="pointer-events-auto fixed bottom-[calc(12px+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2 rounded-xl border border-amber-300/60 bg-[#1a1409]/90 px-4 py-2 text-xs font-bold uppercase tracking-wide text-amber-100 shadow-lg"
-        >
-          Exit VX-01
-        </button>
+        <div className="pointer-events-none fixed bottom-[calc(10px+env(safe-area-inset-bottom))] left-1/2 z-20 flex -translate-x-1/2 items-center gap-2">
+          {snap.controllingVehicleKind === 'dirtbike' && (
+            <div className="rounded-xl border border-amber-300/45 bg-[#120e07]/86 px-2.5 py-1.5 font-mono-num text-[11px] font-bold text-amber-200 shadow-lg">
+              {snap.bikeSpeedKmh} KM/H · {snap.bikeLeanDeg > 0 ? '+' : ''}{snap.bikeLeanDeg}°
+            </div>
+          )}
+          <button
+            type="button"
+            data-testid="lab-interact-btn"
+            onClick={onInteract}
+            className="pointer-events-auto rounded-xl border border-amber-300/65 bg-[#1a1409]/92 px-4 py-2 text-xs font-bold uppercase tracking-wide text-amber-100 shadow-lg"
+          >
+            {snap.controllingVehicleKind === 'dirtbike' ? 'Exit Bike' : 'Exit VX-01'}
+          </button>
+        </div>
       )}
 
       {/* Desktop contextual prompt and control hints */}
@@ -644,23 +808,54 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
         <div className="w-full flex items-end justify-between gap-2">
           {!showTouchControls && (
             <div className="hidden sm:block text-[11px] text-slate-200/85 hud-text-shadow">
-              WASD Move / Drive · Shift Sprint · Z Crouch · X Prone · E Interact · C Camera
+              {snap.controllingVehicleKind === 'dirtbike'
+                ? 'WASD Ride · J/L Lean · E Exit Bike · C Camera'
+                : 'WASD Move/Drive · Shift Sprint · Z Crouch · X Prone · Q Rifle · F/Click Fire · RMB Aim · R Reload · E Interact · C Camera'}
             </div>
           )}
 
           {!showTouchControls && !snap.controllingVehicle && (
-            <div className="pointer-events-auto flex items-center gap-1.5">
+            <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="lab-weapon-toggle"
+                onClick={onToggleWeapon}
+                className={`whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                  snap.weaponEquipped
+                    ? 'border-amber-300/70 bg-amber-600/35 text-amber-100'
+                    : 'border-white/15 bg-[#0b1218]/86 hover:bg-[#192634] text-white'
+                }`}
+              >
+                {snap.weaponEquipped ? `Rifle ${snap.ammo}/12` : 'Rifle (Q)'}
+              </button>
+              {snap.weaponEquipped && (
+                <button
+                  type="button"
+                  onClick={onReload}
+                  className="whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg border border-sky-300/40 bg-[#0b1218]/86 hover:bg-[#192634] text-sky-200 text-xs font-semibold cursor-pointer"
+                >
+                  {snap.reloading ? 'Reloading…' : 'Reload (R)'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onToggleCrouch}
-                className="px-2.5 py-1.5 rounded-lg border border-white/15 bg-[#0b1218]/86 hover:bg-[#192634] text-white text-xs font-semibold cursor-pointer"
+                className={`whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                  isCrouching
+                    ? 'border-emerald-300/75 bg-emerald-600/35 text-emerald-100'
+                    : 'border-white/15 bg-[#0b1218]/86 hover:bg-[#192634] text-white'
+                }`}
               >
                 Crouch
               </button>
               <button
                 type="button"
                 onClick={onToggleProne}
-                className="px-2.5 py-1.5 rounded-lg border border-white/15 bg-[#0b1218]/86 hover:bg-[#192634] text-white text-xs font-semibold cursor-pointer"
+                className={`whitespace-nowrap shrink-0 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                  isProne
+                    ? 'border-emerald-300/75 bg-emerald-600/35 text-emerald-100'
+                    : 'border-white/15 bg-[#0b1218]/86 hover:bg-[#192634] text-white'
+                }`}
               >
                 Prone
               </button>

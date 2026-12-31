@@ -17,6 +17,7 @@ export interface InputCallbacks {
   onLabInteract?: () => void;
   onLabCrouch?: () => void;
   onLabProne?: () => void;
+  onLabWeaponToggle?: () => void;
 }
 
 /**
@@ -39,6 +40,9 @@ export class InputController {
 
   private analogPedalPointerId: number | null = null;
   private analogPedalRaw = 0; // +1 = full throttle (up), 0 = coast, -1 = full brake (down)
+
+  private analogLeanPointerId: number | null = null;
+  private analogLeanRaw = 0; // -1 = lean left .. +1 = lean right
 
   private filteredSteer = 0;
   private lastSampleMs = 0;
@@ -92,6 +96,8 @@ export class InputController {
     this.analogSteerRaw = 0;
     this.analogPedalPointerId = null;
     this.analogPedalRaw = 0;
+    this.analogLeanPointerId = null;
+    this.analogLeanRaw = 0;
   }
 
   public clearAll(): void {
@@ -127,12 +133,29 @@ export class InputController {
     }
   }
 
+  public setAnalogLean(pointerId: number, rawValue: number, active: boolean): void {
+    if (active) {
+      this.callbacks.onFirstInteraction();
+      if (this.analogLeanPointerId === null || this.analogLeanPointerId === pointerId) {
+        this.analogLeanPointerId = pointerId;
+        this.analogLeanRaw = Math.max(-1, Math.min(1, rawValue));
+      }
+    } else if (this.analogLeanPointerId === pointerId) {
+      this.analogLeanPointerId = null;
+      this.analogLeanRaw = 0;
+    }
+  }
+
   public getAnalogSteerRaw(): number {
     return this.analogSteerRaw;
   }
 
   public getAnalogPedalRaw(): number {
     return this.analogPedalRaw;
+  }
+
+  public getAnalogLeanRaw(): number {
+    return this.analogLeanRaw;
   }
 
   public setTouchPointer(
@@ -235,6 +258,10 @@ export class InputController {
       this.analogPedalPointerId = null;
       this.analogPedalRaw = 0;
     }
+    if (this.analogLeanPointerId === e.pointerId) {
+      this.analogLeanPointerId = null;
+      this.analogLeanRaw = 0;
+    }
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -281,6 +308,8 @@ export class InputController {
       this.callbacks.onLabCrouch?.();
     } else if (code === 'KeyX') {
       this.callbacks.onLabProne?.();
+    } else if (code === 'KeyQ') {
+      this.callbacks.onLabWeaponToggle?.();
     }
 
     this.keys.add(code);

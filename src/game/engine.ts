@@ -108,6 +108,10 @@ export class GameEngine {
   private realityLab: RealityLabSystem | null = null;
   private readonly labVirtualMove = { fwd: 0, right: 0, sprint: false };
   private labVirtualJump = false;
+  private labVirtualAim = false;
+  private labVirtualFire = false;
+  private labMouseAim = false;
+  private labMouseFire = false;
   private garageStage: GarageStageRig | null = null;
   private rain: RainSystem | null = null;
   private pipeline: CinematicPipeline | null = null;
@@ -175,6 +179,16 @@ export class GameEngine {
         },
         onRestart: () => {
           if (
+            this.mode === GameMode.RealityLab &&
+            this.gameState === GameState.Playing &&
+            this.realityLab &&
+            !this.realityLab.controllingVehicle &&
+            this.realityLab.roster[0]?.weaponEquipped
+          ) {
+            this.labReloadWeapon();
+            return;
+          }
+          if (
             this.gameState === GameState.Playing ||
             this.gameState === GameState.Paused ||
             this.gameState === GameState.Finished
@@ -194,6 +208,9 @@ export class GameEngine {
         },
         onLabProne: () => {
           if (this.mode === GameMode.RealityLab && this.gameState === GameState.Playing) this.labTogglePosture('prone');
+        },
+        onLabWeaponToggle: () => {
+          if (this.mode === GameMode.RealityLab && this.gameState === GameState.Playing) this.labToggleWeapon();
         },
       },
       () => this.gameState === GameState.Title,
@@ -245,6 +262,7 @@ export class GameEngine {
     renderer.domElement.addEventListener('pointerup', this.handleGaragePointerUp);
     renderer.domElement.addEventListener('pointercancel', this.handleGaragePointerUp);
     renderer.domElement.addEventListener('wheel', this.handleGarageWheel, { passive: true });
+    renderer.domElement.addEventListener('contextmenu', this.handleLabContextMenu);
 
     this.container.innerHTML = '';
     this.container.appendChild(renderer.domElement);
@@ -418,8 +436,36 @@ export class GameEngine {
     this.pipeline?.setSize(w, h);
   };
 
-  // Interactive 3D Garage Orbit / Pinch-Zoom Pointer Handlers
+  // Interactive 3D Garage Orbit / Pinch-Zoom & Desktop Reality Lab Weapon Pointer Handlers
+  private handleLabContextMenu = (e: MouseEvent): void => {
+    if (
+      this.mode === GameMode.RealityLab &&
+      this.gameState === GameState.Playing &&
+      this.realityLab &&
+      !this.realityLab.controllingVehicle &&
+      this.realityLab.roster[0]?.weaponEquipped
+    ) {
+      e.preventDefault();
+    }
+  };
+
   private handleGaragePointerDown = (e: PointerEvent): void => {
+    if (
+      this.mode === GameMode.RealityLab &&
+      this.gameState === GameState.Playing &&
+      e.pointerType === 'mouse' &&
+      this.realityLab &&
+      !this.realityLab.controllingVehicle &&
+      this.realityLab.roster[0]?.weaponEquipped
+    ) {
+      if (e.button === 0) {
+        this.labMouseFire = true;
+      } else if (e.button === 2) {
+        this.labMouseAim = true;
+      }
+      this.syncLabWeaponInputs();
+      return;
+    }
     if (this.gameState !== GameState.Garage) return;
     this.garagePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.renderer?.domElement.setPointerCapture?.(e.pointerId);
@@ -451,6 +497,15 @@ export class GameEngine {
   };
 
   private handleGaragePointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse' && (this.labMouseFire || this.labMouseAim)) {
+      if (e.button === 0) this.labMouseFire = false;
+      if (e.button === 2) this.labMouseAim = false;
+      if (e.type === 'pointercancel') {
+        this.labMouseFire = false;
+        this.labMouseAim = false;
+      }
+      this.syncLabWeaponInputs();
+    }
     this.garagePointers.delete(e.pointerId);
     if (this.garagePointers.size < 2) {
       this.lastPinchDist = null;
@@ -670,6 +725,11 @@ export class GameEngine {
       this.labVirtualMove.right = 0;
       this.labVirtualMove.sprint = false;
       this.labVirtualJump = false;
+      this.labVirtualAim = false;
+      this.labVirtualFire = false;
+      this.labMouseAim = false;
+      this.labMouseFire = false;
+      this.syncLabWeaponInputs();
       this.audio.silenceLoops();
       if (next !== GameState.Paused && this.cinematic.isActive()) {
         this.cinematic.cancel();
@@ -781,6 +841,45 @@ export class GameEngine {
     );
   }
 
+  private syncLabWeaponInputs(): void {
+    if (!this.realityLab) return;
+    const keyFire = this.mode === GameMode.RealityLab && this.gameState === GameState.Playing && this.input.isKeyDown('KeyF');
+    this.realityLab.setWeaponAiming(this.labVirtualAim || this.labMouseAim);
+    this.realityLab.setWeaponFiring(this.labVirtualFire || this.labMouseFire || keyFire);
+  }
+
+  public labToggleWeapon(): void {
+    if (!this.realityLab) return;
+    const equipped = this.realityLab.toggleWeapon();
+    if (!equipped) {
+      this.labVirtualAim = false;
+      this.labVirtualFire = false;
+      this.labMouseAim = false;
+      this.labMouseFire = false;
+    }
+    this.syncLabWeaponInputs();
+    this.emitSnapshot(true);
+  }
+
+  public labSetWeaponAim(active: boolean): void {
+    if (active) this.audio.unlock();
+    this.labVirtualAim = active;
+    this.syncLabWeaponInputs();
+    this.emitSnapshot(true);
+  }
+
+  public labSetWeaponFire(active: boolean): void {
+    if (active) this.audio.unlock();
+    this.labVirtualFire = active;
+    this.syncLabWeaponInputs();
+  }
+
+  public labReloadWeapon(): void {
+    if (!this.realityLab) return;
+    this.realityLab.reloadWeapon();
+    this.emitSnapshot(true);
+  }
+
   public setCameraMode(mode: CameraMode): void {
     this.cameraMode = mode;
     this.emitSnapshot(true);
@@ -802,12 +901,19 @@ export class GameEngine {
     this.input.setAnalogPedal(pointerId, rawValue, active);
   }
 
+  public setAnalogLean(pointerId: number, rawValue: number, active: boolean): void {
+    this.input.setAnalogLean(pointerId, rawValue, active);
+  }
+
   public clearTouchInputs(): void {
     this.input.clearTouch();
     this.labVirtualMove.fwd = 0;
     this.labVirtualMove.right = 0;
     this.labVirtualMove.sprint = false;
     this.labVirtualJump = false;
+    this.labVirtualAim = false;
+    this.labVirtualFire = false;
+    this.syncLabWeaponInputs();
   }
 
   public forceResize(): void {
@@ -1006,7 +1112,7 @@ export class GameEngine {
             (this.input.isKeyDown('KeyS') || this.input.isKeyDown('ArrowDown') ? 1 : 0) +
             this.labVirtualMove.fwd;
 
-          if (lab.controllingVehicle && !lab.recorder.paused && !lab.recorder.replaying) {
+          if (lab.controllingVehicleKind === 'vx01' && !lab.recorder.paused && !lab.recorder.replaying) {
             const vt = sampleFacilityTerrain(this.vehicle.x, this.vehicle.z);
             const dmg = lab.vehicleDamage;
             const biasedSteer = inp.steer + dmg.steeringPullBias;
@@ -1039,6 +1145,11 @@ export class GameEngine {
             cam.yaw += turnKey * 2.4 * FIXED_DT * lab.recorder.speedScale;
           }
 
+          this.syncLabWeaponInputs();
+          const leanKey =
+            (this.input.isKeyDown('KeyL') ? 1 : 0) - (this.input.isKeyDown('KeyJ') ? 1 : 0);
+          const bikeLean = leanKey !== 0 ? leanKey : this.input.getAnalogLeanRaw();
+
           lab.stepSimulation(
             FIXED_DT,
             {
@@ -1048,6 +1159,12 @@ export class GameEngine {
               jump: this.input.isKeyDown('Space') || this.labVirtualJump,
             },
             this.vehicle,
+            {
+              throttle: inp.throttle,
+              brake: inp.brake,
+              steer: inp.steer,
+              lean: Math.max(-1, Math.min(1, bikeLean)),
+            },
             () => this.audio.playImpact(0.18),
             (intensity) => this.audio.playImpact(intensity),
           );
@@ -1113,7 +1230,10 @@ export class GameEngine {
         this.realityLab.updateVisuals(this.elapsedTime, this.vehicle, this.vehicleRig.root);
       }
 
-      this.audio.update(this.vehicle, this.mode !== GameMode.RealityLab || Boolean(this.realityLab?.controllingVehicle));
+      this.audio.update(
+        this.vehicle,
+        this.mode !== GameMode.RealityLab || this.realityLab?.controllingVehicleKind === 'vx01',
+      );
     } else {
       this.accumulator = 0;
       copyVehicleState(this.vehicle, this.renderVehicle);

@@ -6,7 +6,7 @@ import { PauseModal } from './components/PauseModal';
 import { RealityLabHud } from './components/RealityLabHud';
 import { ResultsModal } from './components/ResultsModal';
 import { TitleScreen } from './components/TitleScreen';
-import { TouchControls } from './components/TouchControls';
+import { DirtBikeTouchControls, TouchControls } from './components/TouchControls';
 import {
   exitFullscreenSafe,
   isFullscreenActive,
@@ -274,6 +274,29 @@ export default function App() {
     [],
   );
 
+  const handleAnalogLean = useCallback(
+    (pointerId: number, rawValue: number, active: boolean) => {
+      engineRef.current?.setAnalogLean(pointerId, rawValue, active);
+    },
+    [],
+  );
+
+  const handleLabToggleWeapon = useCallback(() => {
+    engineRef.current?.labToggleWeapon();
+  }, []);
+
+  const handleLabSetAim = useCallback((active: boolean) => {
+    engineRef.current?.labSetWeaponAim(active);
+  }, []);
+
+  const handleLabSetFire = useCallback((active: boolean) => {
+    engineRef.current?.labSetWeaponFire(active);
+  }, []);
+
+  const handleLabReload = useCallback(() => {
+    engineRef.current?.labReloadWeapon();
+  }, []);
+
   const isTouchOrPortrait = isTouchDevice || isPortrait;
 
   const showTouchControls =
@@ -380,6 +403,10 @@ export default function App() {
                   onVirtualMove={handleLabVirtualMove}
                   onVirtualJump={handleLabVirtualJump}
                   onLook={handleLabLook}
+                  onToggleWeapon={handleLabToggleWeapon}
+                  onSetAim={handleLabSetAim}
+                  onSetFire={handleLabSetFire}
+                  onReload={handleLabReload}
                   touchSettings={settings}
                 />
               ) : (
@@ -421,7 +448,23 @@ export default function App() {
               )}
 
               {showTouchControls &&
-                (snap.mode !== GameMode.RealityLab || snap.realityLab?.controllingVehicle) && (
+                snap.mode === GameMode.RealityLab &&
+                snap.realityLab?.controllingVehicleKind === 'dirtbike' && (
+                  <DirtBikeTouchControls
+                    steeringStyle={settings.steeringStyle}
+                    buttonSize={settings.touchButtonSize}
+                    buttonOpacity={settings.touchButtonOpacity}
+                    onAnalogSteer={handleAnalogSteer}
+                    onAnalogPedal={handleAnalogPedal}
+                    onAnalogLean={handleAnalogLean}
+                    onPointerControl={handlePointerControl}
+                    onClearAll={handleClearTouch}
+                  />
+                )}
+
+              {showTouchControls &&
+                (snap.mode !== GameMode.RealityLab ||
+                  snap.realityLab?.controllingVehicleKind === 'vx01') && (
                   <TouchControls
                     steeringStyle={settings.steeringStyle}
                     buttonSize={settings.touchButtonSize}

@@ -1,0 +1,199 @@
+GRIDBREAKER: REALITY LAB — RESUME DEVELOPMENT
+MOBILE CONTROLS FIRST, THEN VEHICLES AND NPCS
+
+PROJECT
+Repository: https://github.com/camjoneslive/GridBreakersPublic2
+Project: GRIDBREAKER: REALITY LAB
+
+You are continuing development of an existing project. This is NOT a new project and NOT a request to rebuild the game from scratch.
+
+PRIMARY OBJECTIVE
+Resume progress from the current repository state. First inspect the latest code and understand what is already implemented. Then improve the mobile controls as the first milestone, while preserving the existing game systems and keeping the planned vehicle and NPC work in scope.
+
+IMPORTANT WORKFLOW
+1. Connect to or import the latest repository state from GitHub.
+2. Confirm which branch and commit are currently loaded.
+3. Inspect the existing project before editing.
+4. Do not overwrite or discard existing work.
+5. Implement the changes in the actual project, not in a disconnected demo.
+6. Run available checks and build.
+7. Save/push the completed changes to GitHub if the integration supports it. Prefer a dedicated branch for review; do not claim a push succeeded unless it actually did.
+8. Report exactly what changed, what was tested, and any blockers.
+9. Keep the project runnable so it can be tested on an Android phone.
+
+MILESTONE 1 — MOBILE CONTROLS (TOP PRIORITY)
+
+Create a polished, intuitive, landscape-first mobile control scheme suitable for a modern third-person action/simulation game.
+
+LEFT SIDE
+- Large virtual analog joystick with full 360-degree movement.
+- Smooth walk, jog, and sprint movement.
+- Dedicated sprint button or reliable hold/toggle behavior.
+- Responsive placement and comfortable thumb reach.
+
+RIGHT SIDE
+- Separate camera-look touch region.
+- Smooth horizontal and vertical camera movement.
+- Adjustable camera sensitivity if practical.
+- Camera input must work at the same time as movement.
+- Camera dragging must not accidentally press nearby action buttons.
+
+ACTION CONTROLS
+Provide clear, appropriately sized contextual controls for:
+- Jump
+- Crouch
+- Prone
+- Interact
+- Aim down sights
+- Fire
+- Reload
+- Enter/exit vehicle
+
+Only show or emphasize controls relevant to the current situation. Keep the HUD clean and avoid covering too much of the game view.
+
+MULTI-TOUCH AND RELIABILITY
+- Support simultaneous joystick movement, camera look, and action-button presses.
+- Correctly handle touchstart, touchmove, touchend, and touchcancel.
+- Ensure inputs always release when a finger leaves the screen or a gesture is cancelled.
+- Prevent stuck movement, stuck firing, or stuck vehicle throttle.
+- Prevent accidental browser scrolling, selection, and unwanted gestures over the game.
+- Use appropriate pointer/touch handling and avoid duplicate input paths.
+- Make controls responsive across Android screen sizes and landscape aspect ratios.
+- Ensure fullscreen landscape play works cleanly.
+
+VEHICLE CONTROLS
+Create contextual controls that connect to the existing vehicle systems.
+
+Cars:
+- Accelerate
+- Brake/reverse
+- Steering
+- Camera look
+- Enter/exit
+
+Dirt bikes:
+- Throttle
+- Brake
+- Steering
+- Lean
+- Camera look
+- Enter/exit
+
+Do not fake motorcycle behavior by simply reusing car controls. Preserve the existing vehicle physics and connect the controls to the actual vehicle input architecture. Do not regress desktop vehicle controls.
+
+DESKTOP PRESERVATION
+Keep existing keyboard and mouse controls working. Mobile controls must coexist with desktop input without duplicating actions or causing conflicts. Do not remove or replace working gameplay features.
+
+CONTROL PRESENTATION AND SETTINGS
+- Use clean, translucent, readable mobile-game styling.
+- Use clear icons and pressed/active feedback.
+- Use large touch targets and sensible spacing.
+- Add basic size, opacity, and sensitivity settings only if they fit the current architecture without creating unnecessary complexity.
+- Use sensible defaults for a phone in landscape orientation.
+- Avoid copying another game's copyrighted interface artwork.
+
+PERFORMANCE
+- Keep input responsive on mid-range Android phones.
+- Avoid excessive React state updates during continuous joystick or camera movement.
+- Avoid per-frame allocations and unnecessary event listeners.
+- Reuse existing systems and components where appropriate.
+- Do not reduce game simulation or physics quality unnecessarily to make the controls work.
+
+MILESTONE 1 TESTS
+Test and report:
+- Simultaneous movement and camera look.
+- Walk/jog/sprint transitions.
+- Jump, crouch, and prone.
+- Aim, fire, and reload.
+- Interact and contextual prompts.
+- Entering and exiting each vehicle type.
+- Car steering, acceleration, and braking.
+- Dirt-bike throttle, steering, braking, and leaning.
+- Touch cancellation and release behavior.
+- Desktop keyboard/mouse controls.
+- Landscape layout and different viewport sizes.
+- TypeScript checks, existing tests, and production build where available.
+
+IMPORTANT: Do not move on just because the controls render. They must actually drive the existing player, camera, weapon, interaction, and vehicle systems.
+
+MILESTONE 2 — VEHICLES (KEEP IN SCOPE; DO NOT FORGET)
+After the mobile control foundation is stable, continue the planned vehicle upgrades:
+- Two separate cars: one for the player and one for Marcus.
+- Two separate dirt bikes: one for the player and one for Marcus.
+- Marcus must autonomously switch between his car and dirt bike to test routes and obstacles.
+- Keep vehicles independently owned/identified rather than simply duplicating one vehicle's state.
+- Improve vehicle handling, suspension, tire contact, terrain response, collisions, and camera behavior.
+- Dirt bikes need genuine two-wheel behavior, including front/rear suspension, wheel grip, steering geometry, leaning, low-speed balance, weight transfer, jumps, landings, and rollover/recovery.
+- Preserve and improve existing vehicle functionality rather than replacing it with placeholder controls.
+
+MILESTONE 3 — PERMANENT NPCS AND HUMAN MOVEMENT
+Keep the five-character setup:
+- Cam: playable character.
+- Marcus: male driver and vehicle/terrain tester.
+- Maya: female weapons and material-impact tester.
+- Elena: athletic brunette companion who follows Cam, navigates obstacles, catches up, rides in vehicles, exits, and resumes following.
+- Devon: male engineer and interaction tester for objects, doors, switches, mechanisms, climbing, and construction interactions.
+
+Keep all four NPCs permanent and autonomous, with distinct roles, appearances, clothing, and behavior. Avoid adding unnecessary management UI.
+
+Improve the shared human animation and physics foundation:
+- Natural skeleton and joint structure: spine, pelvis, shoulders, arms, elbows, wrists, hands, hips, knees, ankles, and feet.
+- Better body proportions, balance, center of mass, gait, weight transfer, and counter-rotation.
+- Natural idle, walk, jog, sprint, start/stop, turns, jump/landing, crouch, prone, crawl, stumble, fall, and recovery.
+- Improve weapon handling, object interaction, vehicle entry/exit, and companion movement.
+- Reduce foot sliding, stiff torsos, disconnected limbs, and abrupt animation transitions.
+- Reuse a common rig/animation foundation where practical while retaining distinct character identities.
+
+RAGDOLL AND COLLISION QUALITY
+The existing ragdoll behavior needs meaningful improvement. A character hit should not simply float away with one canned animation.
+Build on the existing architecture with a stable hybrid approach:
+1. Normal animation.
+2. Partial-body physical reaction.
+3. Full-body ragdoll for sufficiently strong impacts.
+4. Ground contact and settling.
+5. Recovery based on body orientation and available support.
+
+Impact response should account for relative velocity, direction, contact location, mass, posture, friction, and angular force. Test player-to-NPC, NPC-to-NPC, falls, slopes, and vehicle-to-character contacts. Avoid floating, launching, pass-through, jitter, unstable joints, and snapping during recovery.
+
+MATERIAL AND ENVIRONMENT TESTING
+Preserve the Reality Lab as a real proving ground with distinct test surfaces and obstacles:
+- Concrete, steel, wood, asphalt, dirt, mud, grass, brick, glass, fabric, rubber, and plastic.
+- A larger off-road course with gravel, sand, rocks, hills, slopes, berms, ditches, and dirt-bike jumps.
+- An urban material test district with buildings, drywall, wood, steel barriers, windows, doors, and corridors.
+- A water test area with shallow crossings, deeper water, sloped entries/exits, and wet surfaces.
+- Vehicle routes including asphalt loops, rough roads, slalom, inclines, ramps, and landing zones.
+
+Material visuals, collision behavior, damage, particles, and sound should correspond to the actual material. Preserve a good balance between visual quality and Android performance.
+
+REALISTIC AUDIO
+Continue expanding realistic sound design after controls are stable:
+- Footsteps by surface and movement speed.
+- Vehicle engines, tires, suspension, and impacts.
+- Weapon handling and game firearm sounds.
+- Character impacts, falls, debris, glass, doors, water, and environmental ambience.
+Use spatially appropriate playback and avoid excessive overlapping sounds.
+
+DEVELOPMENT RULES
+- Inspect first; make changes based on the actual code.
+- Preserve existing working features and project architecture.
+- Do not create placeholder systems and describe them as finished.
+- Do not silently remove features to simplify implementation.
+- Do not rewrite the whole project.
+- Keep changes modular and maintainable.
+- Prioritize a working, testable milestone over a large unfinished rewrite.
+- If a feature is too large for one pass, implement the foundation and clearly report what remains.
+- Do not claim tests, builds, commits, pushes, or GitHub synchronization succeeded unless they actually succeeded.
+- If GitHub sync or write permissions fail, explain the exact limitation and preserve the work in the available project workspace.
+
+FINAL RESPONSE REQUIRED
+Provide a concise but specific report:
+1. Repository branch and commit inspected.
+2. Existing control architecture found.
+3. Files changed and what each change does.
+4. Mobile controls actually connected and implemented.
+5. Desktop functionality preserved.
+6. Tests/builds run and their real results.
+7. GitHub push/branch status, if attempted.
+8. Known issues and the next recommended milestone.
+
+Start by inspecting the latest repository and reporting the current state briefly. Then proceed with Milestone 1. Do not stop after merely describing a plan if the connected environment allows you to implement and test the changes.

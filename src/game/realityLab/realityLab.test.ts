@@ -5,8 +5,15 @@ import {
   createInitialRoster,
   resolveCharacterCollisions,
   stepCharacterPhysics,
+  toggleCharacterWeapon,
+  triggerCharacterReload,
   triggerRagdoll,
 } from './characterCore';
+import {
+  createDirtBike,
+  resetDirtBike,
+  stepDirtBikePhysics,
+} from './dirtBikeCore';
 import {
   clampToFacilityBounds,
   isPointInWater,
@@ -302,5 +309,79 @@ describe('Experiment Core', () => {
     resetExperimentRecorder(rec);
     assert.equal(rec.frames.length, 0);
     assert.equal(rec.replaying, false);
+  });
+});
+
+describe('Weapon Controls Core', () => {
+  it('toggles weapon equip state, clears aiming on holster, and triggers reload cleanly', () => {
+    const [cam] = createInitialRoster();
+    assert.equal(cam.weaponEquipped, false);
+    assert.equal(cam.ammo, 12);
+
+    assert.equal(toggleCharacterWeapon(cam), true);
+    assert.equal(cam.weaponEquipped, true);
+    cam.aiming = true;
+
+    cam.ammo = 4;
+    assert.equal(triggerCharacterReload(cam), true);
+    assert.ok(cam.reloadTimer > 0);
+    assert.equal(triggerCharacterReload(cam), false, 'does not double-trigger while reloading');
+
+    assert.equal(toggleCharacterWeapon(cam), false);
+    assert.equal(cam.weaponEquipped, false);
+    assert.equal(cam.aiming, false);
+  });
+});
+
+describe('Dirt Bike Core', () => {
+  it('accelerates, steers with lean camber, tips over at low speed with extreme lean, and recovers', () => {
+    const bike = createDirtBike('bike-player', 'cam', 0, 0, 0);
+    assert.equal(bike.grounded, true);
+
+    for (let i = 0; i < 40; i++) {
+      stepDirtBikePhysics(bike, { throttle: 1, brake: 0, steer: 0, lean: 0 }, 0.05);
+    }
+    assert.ok(bike.speed > 10, `expected bike to accelerate above 10 m/s, got ${bike.speed}`);
+    assert.ok(bike.x > 5);
+
+    const startHeading = bike.heading;
+    for (let i = 0; i < 20; i++) {
+      stepDirtBikePhysics(bike, { throttle: 0.7, brake: 0, steer: 0.6, lean: 0.8 }, 0.05);
+    }
+    assert.ok(bike.heading > startHeading + 0.3, 'steering + lean turns the bike');
+    assert.ok(bike.leanAngle > 0.25, 'positive lean banks chassis right');
+
+    // Reset and test low-speed tip-over + automatic recovery
+    resetDirtBike(bike, 0, 0, 0);
+    assert.equal(bike.speed, 0);
+    let tipped = false;
+    for (let i = 0; i < 30; i++) {
+      const ev = stepDirtBikePhysics(bike, { throttle: 0, brake: 0, steer: 0, lean: 1 }, 0.05);
+      if (ev.tippedOver) tipped = true;
+    }
+    assert.equal(tipped, true, 'excessive lean at near-zero speed tips bike over');
+    assert.equal(bike.fallen, true);
+
+    for (let i = 0; i < 45; i++) {
+      stepDirtBikePhysics(bike, { throttle: 0, brake: 0, steer: 0, lean: 0 }, 0.05);
+    }
+    assert.equal(bike.fallen, false, 'bike smoothly recovers upright');
+  });
+
+  it('produces contextual prompts for both VX-01 and Dirt Bike', () => {
+    const state = createFacilityInteractions();
+    const nearCar = findNearestInteraction(6, 0.5, null, 6, 0, false, state, { x: 20, z: 20 });
+    assert.equal(nearCar?.kind, 'vehicle');
+    assert.equal(nearCar?.id, 'vx01');
+    assert.match(nearCar?.label ?? '', /Drive VX-01/i);
+
+    const nearBike = findNearestInteraction(1.5, -0.5, null, 20, 20, false, state, { x: 1.4, z: -0.6 });
+    assert.equal(nearBike?.kind, 'vehicle');
+    assert.equal(nearBike?.id, 'bike-player');
+    assert.match(nearBike?.label ?? '', /Ride Bike/i);
+
+    const exitBike = findNearestInteraction(1.5, -0.5, null, 20, 20, true, state, { x: 1.4, z: -0.6 }, 'bike-player');
+    assert.equal(exitBike?.id, 'bike-player');
+    assert.match(exitBike?.label ?? '', /Exit Bike/i);
   });
 });

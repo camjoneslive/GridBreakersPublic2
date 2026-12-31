@@ -550,3 +550,258 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     </div>
   );
 };
+interface AnalogLeanSliderProps {
+  onAnalogLean: (pointerId: number, rawValue: number, active: boolean) => void;
+  opacity: number;
+}
+
+/**
+ * Dedicated Dirt Bike Horizontal Analog Lean Control (-1.0 lean left .. +1.0 lean right).
+ * Zero-GC DOM ref updates with full pointer cancellation cleanup.
+ */
+const AnalogLeanSlider: React.FC<AnalogLeanSliderProps> = ({ onAnalogLean, opacity }) => {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const puckRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const readoutRef = useRef<HTMLSpanElement | null>(null);
+  const activePointerRef = useRef<number | null>(null);
+  const originXRef = useRef<number>(0);
+
+  const renderPosition = useCallback((norm: number, active: boolean) => {
+    const track = trackRef.current;
+    const puck = puckRef.current;
+    const fill = fillRef.current;
+    const readout = readoutRef.current;
+    if (!track || !puck || !fill || !readout) return;
+    const clamped = Math.max(-1, Math.min(1, norm));
+    track.dataset.active = active ? 'true' : 'false';
+    track.setAttribute('aria-valuenow', clamped.toFixed(2));
+    const pct = clamped * 38;
+    puck.style.left = '50%';
+    puck.style.top = '59%';
+    puck.style.transform = `translate3d(calc(-50% + ${pct.toFixed(2)}%), -50%, 0) rotate(${(clamped * 22).toFixed(1)}deg) scale(${active ? 1.06 : 1})`;
+    if (clamped >= 0) {
+      fill.style.left = '50%';
+      fill.style.width = `${(clamped * 38).toFixed(2)}%`;
+    } else {
+      const w = Math.abs(clamped) * 38;
+      fill.style.left = `${(50 - w).toFixed(2)}%`;
+      fill.style.width = `${w.toFixed(2)}%`;
+    }
+    fill.style.opacity = active && Math.abs(clamped) > 0.015 ? '1' : '0';
+    const deg = Math.round(clamped * 42);
+    readout.textContent = active && Math.abs(deg) > 1 ? `LEAN ${deg > 0 ? '+' : ''}${deg}°` : 'LEAN';
+  }, []);
+
+  const resetSlider = useCallback(() => {
+    const pid = activePointerRef.current;
+    activePointerRef.current = null;
+    if (pid !== null) onAnalogLean(pid, 0, false);
+    renderPosition(0, false);
+  }, [onAnalogLean, renderPosition]);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.hidden) resetSlider();
+    };
+    window.addEventListener('blur', resetSlider);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('blur', resetSlider);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      resetSlider();
+    };
+  }, [resetSlider]);
+
+  const computeNorm = (clientX: number): number => {
+    const track = trackRef.current;
+    if (!track) return 0;
+    const rect = track.getBoundingClientRect();
+    const halfTravel = Math.max(52, rect.width * 0.40);
+    return Math.max(-1, Math.min(1, (clientX - originXRef.current) / halfTravel));
+  };
+
+  const handleDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return;
+    activePointerRef.current = e.pointerId;
+    originXRef.current = e.clientX;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Fallback listeners handle cleanup
+    }
+    renderPosition(0, true);
+    onAnalogLean(e.pointerId, 0, true);
+  };
+
+  const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerRef.current !== e.pointerId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const norm = computeNorm(e.clientX);
+    renderPosition(norm, true);
+    onAnalogLean(e.pointerId, norm, true);
+  };
+
+  const handleUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerRef.current !== e.pointerId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    activePointerRef.current = null;
+    renderPosition(0, false);
+    onAnalogLean(e.pointerId, 0, false);
+  };
+
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      tabIndex={-1}
+      data-testid="analog-lean-slider"
+      data-active="false"
+      aria-label="Dirt bike lean slider"
+      aria-valuemin={-1}
+      aria-valuemax={1}
+      aria-valuenow={0}
+      onPointerDown={handleDown}
+      onPointerMove={handleMove}
+      onPointerUp={handleUp}
+      onPointerCancel={handleUp}
+      onLostPointerCapture={handleUp}
+      onContextMenu={(e) => e.preventDefault()}
+      className="analog-steer-zone pointer-events-auto relative select-none w-[200px] sm:w-[238px] h-[54px] sm:h-[60px] rounded-2xl border border-amber-300/40 bg-[#18120a]/82 shadow-lg shadow-black/45 overflow-hidden flex items-center justify-center pt-3"
+      style={{ opacity }}
+    >
+      <div className="relative w-[84%] h-[42%] rounded-full border border-white/14 bg-black/40 flex items-center">
+        <div className="absolute inset-x-[12%] flex items-center justify-between pointer-events-none">
+          <span className="w-[2px] h-2.5 rounded-full bg-amber-300/40" />
+          <span className="w-[1.5px] h-1.5 rounded-full bg-white/20" />
+          <span className="w-[2px] h-3 rounded-full bg-amber-300/75" />
+          <span className="w-[1.5px] h-1.5 rounded-full bg-white/20" />
+          <span className="w-[2px] h-2.5 rounded-full bg-amber-300/40" />
+        </div>
+        <div
+          ref={fillRef}
+          className="absolute top-1/2 -translate-y-1/2 h-[5px] rounded-full bg-gradient-to-r from-[#f59e0b] to-[#fb923c] pointer-events-none"
+          style={{ left: '50%', width: '0%', opacity: 0 }}
+        />
+      </div>
+
+      <span
+        ref={readoutRef}
+        className="absolute top-1 left-1/2 -translate-x-1/2 text-[9px] leading-none font-display font-semibold tracking-[0.2em] text-amber-200/85 uppercase pointer-events-none"
+      >
+        LEAN
+      </span>
+
+      <div
+        ref={puckRef}
+        className="absolute w-[34px] h-[34px] sm:w-[38px] sm:h-[38px] rounded-full border-2 border-amber-200/90 bg-gradient-to-b from-[#d97706] to-[#78350f] shadow-[0_3px_10px_rgba(217,119,6,0.5)] flex items-center justify-center pointer-events-none"
+        style={{ left: '50%', top: '59%', transform: 'translate3d(-50%, -50%, 0)' }}
+      >
+        <div className="w-1 h-4 rounded-full bg-white/90" />
+      </div>
+    </div>
+  );
+};
+
+interface DirtBikeTouchControlsProps {
+  steeringStyle: SteeringStyle;
+  buttonSize: number;
+  buttonOpacity: number;
+  onAnalogSteer: (pointerId: number, rawValue: number, active: boolean) => void;
+  onAnalogPedal: (pointerId: number, rawValue: number, active: boolean) => void;
+  onAnalogLean: (pointerId: number, rawValue: number, active: boolean) => void;
+  onPointerControl: (
+    pointerId: number,
+    control: TouchControlName,
+    active: boolean,
+  ) => void;
+  onClearAll: () => void;
+}
+
+export const DirtBikeTouchControls: React.FC<DirtBikeTouchControlsProps> = ({
+  steeringStyle,
+  buttonSize,
+  buttonOpacity,
+  onAnalogSteer,
+  onAnalogPedal,
+  onAnalogLean,
+  onPointerControl,
+  onClearAll,
+}) => {
+  useEffect(() => {
+    return () => {
+      onClearAll();
+    };
+  }, [onClearAll]);
+
+  return (
+    <div
+      className="fixed inset-x-0 bottom-0 z-15 pointer-events-none flex items-end justify-between safe-touch-pad"
+      aria-label="Touch dirt bike controls"
+    >
+      {/* Left Thumb: Dedicated Lean Slider stacked cleanly above Steering */}
+      <div className="flex flex-col items-start gap-1.5">
+        <AnalogLeanSlider onAnalogLean={onAnalogLean} opacity={buttonOpacity} />
+        {steeringStyle === 'slider' ? (
+          <AnalogSteerSlider onAnalogSteer={onAnalogSteer} opacity={buttonOpacity} />
+        ) : (
+          <div className="flex items-center gap-2.5">
+            <HoldButton
+              control="left"
+              label="Steer bike left"
+              size={buttonSize}
+              opacity={buttonOpacity}
+              className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px]"
+              onPointerChange={onPointerControl}
+            >
+              <ChevronLeft className="w-9 h-9" strokeWidth={2.6} />
+            </HoldButton>
+            <HoldButton
+              control="right"
+              label="Steer bike right"
+              size={buttonSize}
+              opacity={buttonOpacity}
+              className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px]"
+              onPointerChange={onPointerControl}
+            >
+              <ChevronRight className="w-9 h-9" strokeWidth={2.6} />
+            </HoldButton>
+          </div>
+        )}
+      </div>
+
+      {/* Right Thumb: Throttle & Brake */}
+      {steeringStyle === 'slider' ? (
+        <AnalogPedalSlider onAnalogPedal={onAnalogPedal} opacity={buttonOpacity} />
+      ) : (
+        <div className="flex items-end gap-2 sm:gap-3">
+          <HoldButton
+            control="brake"
+            label="Bike brake"
+            size={buttonSize}
+            opacity={buttonOpacity}
+            className="touch-btn-brake w-[68px] h-[68px] sm:w-[78px] sm:h-[78px] text-xs font-display font-bold tracking-wider uppercase bg-[#2c1215]/80 border-red-300/35"
+            onPointerChange={onPointerControl}
+          >
+            Brake
+          </HoldButton>
+          <HoldButton
+            control="throttle"
+            label="Bike throttle"
+            size={buttonSize}
+            height={buttonSize * 1.45}
+            opacity={buttonOpacity}
+            className="w-[74px] h-[94px] sm:w-[86px] sm:h-[108px] text-sm sm:text-base font-display font-bold tracking-wider uppercase bg-[#1a2210]/84 border-amber-300/50"
+            onPointerChange={onPointerControl}
+          >
+            Gas
+          </HoldButton>
+        </div>
+      )}
+    </div>
+  );
+};

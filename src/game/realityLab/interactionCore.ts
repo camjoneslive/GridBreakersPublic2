@@ -156,7 +156,7 @@ export function stepFacilityInteractions(
 }
 
 export type NearestInteraction =
-  | { kind: 'vehicle'; id: 'vx01'; label: string; dist: number }
+  | { kind: 'vehicle'; id: 'vx01' | 'bike-player'; label: string; dist: number }
   | { kind: 'door'; id: string; label: string; dist: number }
   | { kind: 'switch'; id: string; label: string; dist: number }
   | { kind: 'prop'; id: string; label: string; dist: number }
@@ -170,9 +170,16 @@ export function findNearestInteraction(
   vehicleZ: number,
   inVehicle: boolean,
   interactions: FacilityInteractions,
+  bikePos?: { x: number; z: number },
+  activeVehicleId: 'vx01' | 'bike-player' = 'vx01',
 ): NearestInteraction | null {
   if (inVehicle) {
-    return { kind: 'vehicle', id: 'vx01', label: 'Exit Vehicle (E)', dist: 0 };
+    return {
+      kind: 'vehicle',
+      id: activeVehicleId,
+      label: activeVehicleId === 'bike-player' ? 'Exit Bike (E)' : 'Exit VX-01 (E)',
+      dist: 0,
+    };
   }
   if (carriedPropId) {
     return { kind: 'drop', id: carriedPropId, label: 'Drop Object (E)', dist: 0 };
@@ -185,6 +192,11 @@ export function findNearestInteraction(
 
   const vDist = Math.hypot(x - vehicleX, z - vehicleZ);
   if (vDist < 4.2) check({ kind: 'vehicle', id: 'vx01', label: 'Drive VX-01 (E)', dist: vDist });
+
+  if (bikePos) {
+    const bDist = Math.hypot(x - bikePos.x, z - bikePos.z);
+    if (bDist < 3.4) check({ kind: 'vehicle', id: 'bike-player', label: 'Ride Bike (E)', dist: bDist });
+  }
 
   for (const d of interactions.doors) {
     const dist = Math.hypot(x - d.x, z - d.z);

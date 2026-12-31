@@ -58,6 +58,7 @@ export interface CharacterState {
   vehicleSeat: 'none' | 'driver' | 'passenger';
   // Weapons Tester / shooter state
   weaponEquipped: boolean;
+  aiming: boolean;
   ammo: number;
   reloadTimer: number;
   fireCooldown: number;
@@ -85,6 +86,25 @@ export function applyCharacterLook(
 ): void {
   char.yaw = Math.atan2(Math.sin(char.yaw + yawDelta), Math.cos(char.yaw + yawDelta));
   char.pitch = Math.max(-0.65, Math.min(0.65, char.pitch + pitchDelta));
+}
+
+export function toggleCharacterWeapon(char: CharacterState): boolean {
+  if (char.inVehicle) return char.weaponEquipped;
+  char.weaponEquipped = !char.weaponEquipped;
+  if (!char.weaponEquipped) {
+    char.aiming = false;
+  } else if (char.ammo <= 0 && char.reloadTimer <= 0) {
+    char.ammo = 12;
+  }
+  return char.weaponEquipped;
+}
+
+export function triggerCharacterReload(char: CharacterState): boolean {
+  if (!char.weaponEquipped || char.inVehicle || char.reloadTimer > 0 || char.ammo >= 12) {
+    return false;
+  }
+  char.reloadTimer = 1.6;
+  return true;
 }
 
 export function createRagdollLimbs(x: number, y: number, z: number): RagdollLimb[] {
@@ -138,7 +158,8 @@ export function createCharacter(
     inVehicle: false,
     vehicleSeat: 'none',
     weaponEquipped: role === 'weapons',
-    ammo: role === 'weapons' ? 12 : 0,
+    aiming: false,
+    ammo: role === 'weapons' ? 12 : 12,
     reloadTimer: 0,
     fireCooldown: 0.8,
     recoilKick: 0,
