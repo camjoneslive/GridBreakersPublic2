@@ -78,6 +78,15 @@ export interface CharacterMoveInput {
   proneToggle?: boolean;
 }
 
+export function applyCharacterLook(
+  char: CharacterState,
+  yawDelta: number,
+  pitchDelta: number,
+): void {
+  char.yaw = Math.atan2(Math.sin(char.yaw + yawDelta), Math.cos(char.yaw + yawDelta));
+  char.pitch = Math.max(-0.65, Math.min(0.65, char.pitch + pitchDelta));
+}
+
 export function createRagdollLimbs(x: number, y: number, z: number): RagdollLimb[] {
   return [
     { name: 'pelvis', x, y: y + 0.94, z, vx: 0, vy: 0, vz: 0, mass: 18, radius: 0.22 },

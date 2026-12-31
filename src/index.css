@@ -85,6 +85,39 @@ body,
   color: #0c1218;
 }
 
+.lab-look-region {
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lab-action-btn {
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  transition: transform 80ms ease-out, border-color 80ms ease-out, background-color 80ms ease-out;
+}
+
+.lab-action-btn[data-active="true"] {
+  transform: scale(0.94);
+  border-color: rgba(255, 255, 255, 0.82);
+  background-color: rgba(16, 185, 129, 0.9);
+  filter: brightness(1.2) saturate(1.15);
+}
+
+.lab-joystick {
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+.lab-joystick[data-active="true"] {
+  border-color: rgba(167, 243, 208, 0.8);
+  background-color: rgba(11, 26, 24, 0.8);
+}
+
 .analog-steer-zone {
   touch-action: none;
   -webkit-tap-highlight-color: transparent;

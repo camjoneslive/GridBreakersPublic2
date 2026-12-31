@@ -3,6 +3,7 @@ import {
   CharacterMoveInput,
   CharacterRole,
   CharacterState,
+  applyCharacterLook,
   createInitialRoster,
   resolveCharacterCollisions,
   stepCharacterPhysics,
@@ -49,6 +50,10 @@ import {
   VehicleDamageState,
 } from './vehicleDamageCore';
 import { VehicleState } from '../types';
+
+function wrapAngle(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
 
 export interface CharacterVisualRig {
   root: THREE.Group;
@@ -574,6 +579,7 @@ export interface RealityLabSystem {
     camDistanceScale: number,
   ) => void;
   tryInteract: (vehicle: VehicleState) => string | null;
+  lookCamera: (yawDelta: number, pitchDelta: number) => void;
   toggleCameraView: () => void;
   togglePosture: (mode: 'crouch' | 'prone') => void;
   resetExperiment: (vehicle: VehicleState) => void;
@@ -596,6 +602,7 @@ export function createRealityLabSystem(): RealityLabSystem {
   let cameraFirstPerson = false;
   let nearestPrompt: NearestInteraction | null = null;
   let vehicleLookYaw = 0;
+  let vehicleLookPitch = 0;
 
   // Daylight Industrial Research Facility Lighting
   const hemi = new THREE.HemisphereLight(0xcbe0f5, 0x45494f, 1.08);
@@ -1239,22 +1246,32 @@ export function createRealityLabSystem(): RealityLabSystem {
       if (controllingVehicle) {
         const cosH = Math.cos(vehicle.heading);
         const sinH = Math.sin(vehicle.heading);
+        const lookYaw = vehicle.heading + vehicleLookYaw;
+        const lookCos = Math.cos(lookYaw);
+        const lookSin = Math.sin(lookYaw);
         if (cameraFirstPerson) {
           camera.position.set(vehicle.x + cosH * 0.25, vehicle.y + 1.18, vehicle.z + sinH * 0.25);
-          camera.lookAt(vehicle.x + cosH * 22, vehicle.y + 1.05, vehicle.z + sinH * 22);
+          camera.lookAt(
+            vehicle.x + lookCos * 22,
+            vehicle.y + 1.05 - vehicleLookPitch * 12,
+            vehicle.z + lookSin * 22,
+          );
         } else {
           const dist = 7.4 * camDistanceScale;
           const desired = new THREE.Vector3(vehicle.x - cosH * dist, vehicle.y + 2.85, vehicle.z - sinH * dist);
           camera.position.lerp(desired, k);
-          camera.lookAt(vehicle.x + cosH * 4.5, vehicle.y + 1.05, vehicle.z + sinH * 4.5);
+          camera.lookAt(
+            vehicle.x + lookCos * 4.5,
+            vehicle.y + 1.05 - vehicleLookPitch * 4,
+            vehicle.z + lookSin * 4.5,
+          );
         }
         return;
       }
 
       // On-foot Cam Third-Person / First-Person
-      vehicleLookYaw = cam.yaw;
-      const cosY = Math.cos(vehicleLookYaw);
-      const sinY = Math.sin(vehicleLookYaw);
+      const cosY = Math.cos(cam.yaw);
+      const sinY = Math.sin(cam.yaw);
       if (cameraFirstPerson) {
         const eyeH = cam.isRagdoll ? 0.55 : 1.66 - cam.crouchLevel * 0.62;
         camera.position.set(cam.x + cosY * 0.14, cam.y + eyeH, cam.z + sinY * 0.14);
@@ -1266,7 +1283,11 @@ export function createRealityLabSystem(): RealityLabSystem {
         const desiredZ = Math.max(FACILITY_BOUNDS.minZ + 1.5, Math.min(FACILITY_BOUNDS.maxZ - 1.5, cam.z - sinY * dist));
         const desired = new THREE.Vector3(desiredX, cam.y + height, desiredZ);
         camera.position.lerp(desired, k);
-        camera.lookAt(cam.x + cosY * 3.2, cam.y + 1.25 - cam.crouchLevel * 0.35, cam.z + sinY * 3.2);
+        camera.lookAt(
+          cam.x + cosY * 3.2,
+          cam.y + 1.25 - cam.crouchLevel * 0.35 - cam.pitch * 4,
+          cam.z + sinY * 3.2,
+        );
       }
 
       // Smoothly hide/fade NPC nameplates when very close to camera lens so they never obscure the view
@@ -1286,6 +1307,8 @@ export function createRealityLabSystem(): RealityLabSystem {
         controllingVehicle = false;
         cam.inVehicle = false;
         cam.vehicleSeat = 'none';
+        vehicleLookYaw = 0;
+        vehicleLookPitch = 0;
         cam.x = vehicle.x - Math.sin(vehicle.heading) * 2.2;
         cam.z = vehicle.z + Math.cos(vehicle.heading) * 2.2;
         return 'Exited VX-01';
@@ -1304,6 +1327,8 @@ export function createRealityLabSystem(): RealityLabSystem {
       if (!nearestPrompt) return null;
       if (nearestPrompt.kind === 'vehicle') {
         controllingVehicle = true;
+        vehicleLookYaw = 0;
+        vehicleLookPitch = 0;
         return 'Driving VX-01';
       }
       if (nearestPrompt.kind === 'door') {
@@ -1338,6 +1363,15 @@ export function createRealityLabSystem(): RealityLabSystem {
 
     toggleCameraView: () => {
       cameraFirstPerson = !cameraFirstPerson;
+    },
+
+    lookCamera: (yawDelta, pitchDelta) => {
+      if (controllingVehicle) {
+        vehicleLookYaw = wrapAngle(vehicleLookYaw + yawDelta);
+        vehicleLookPitch = Math.max(-0.65, Math.min(0.65, vehicleLookPitch + pitchDelta));
+        return;
+      }
+      applyCharacterLook(getCam(), yawDelta, pitchDelta);
     },
 
     togglePosture: (mode) => {

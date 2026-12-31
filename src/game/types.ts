@@ -59,6 +59,11 @@ export interface GameSettings {
   touchControls: TouchControlsMode;
   steeringStyle: SteeringStyle; // 'slider' = dual-thumb analog, 'buttons' = classic digital fallback
   steeringDeadZone: number; // 0.00 to 0.12
+  touchLookSensitivity: number; // 0.5 to 2.0 multiplier
+  touchJoystickSize: number; // 88 to 148 px
+  touchButtonSize: number; // 48 to 76 px
+  touchButtonOpacity: number; // 0.35 to 0.9
+  touchJoystickOffset: number; // 0 to 20vw from safe-area edge
   adaptivePerformance: boolean;
   showPerfOverlay: boolean;
   muted: boolean;

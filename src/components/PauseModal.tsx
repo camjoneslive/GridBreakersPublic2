@@ -282,6 +282,105 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             </label>
           )}
 
+          <details className="pt-3 border-t border-white/10">
+            <summary className="cursor-pointer text-xs font-semibold text-slate-200">
+              Touch layout and feel
+            </summary>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                  <span>Look Sensitivity</span>
+                  <span className="font-mono-num text-white">
+                    {Math.round(settings.touchLookSensitivity * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={2}
+                  step={0.05}
+                  value={settings.touchLookSensitivity}
+                  onChange={(e) =>
+                    onUpdateSettings({ touchLookSensitivity: Number(e.target.value) })
+                  }
+                  className="gb-slider"
+                />
+              </label>
+              <label className="block">
+                <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                  <span>Joystick Size</span>
+                  <span className="font-mono-num text-white">{settings.touchJoystickSize}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={88}
+                  max={148}
+                  step={4}
+                  value={settings.touchJoystickSize}
+                  onChange={(e) =>
+                    onUpdateSettings({ touchJoystickSize: Number(e.target.value) })
+                  }
+                  className="gb-slider"
+                />
+              </label>
+              <label className="block">
+                <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                  <span>Action Button Size</span>
+                  <span className="font-mono-num text-white">{settings.touchButtonSize}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={48}
+                  max={76}
+                  step={2}
+                  value={settings.touchButtonSize}
+                  onChange={(e) =>
+                    onUpdateSettings({ touchButtonSize: Number(e.target.value) })
+                  }
+                  className="gb-slider"
+                />
+              </label>
+              <label className="block">
+                <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                  <span>Control Opacity</span>
+                  <span className="font-mono-num text-white">
+                    {Math.round(settings.touchButtonOpacity * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.35}
+                  max={0.9}
+                  step={0.05}
+                  value={settings.touchButtonOpacity}
+                  onChange={(e) =>
+                    onUpdateSettings({ touchButtonOpacity: Number(e.target.value) })
+                  }
+                  className="gb-slider"
+                />
+              </label>
+              <label className="block sm:col-span-2">
+                <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                  <span>Joystick Horizontal Position</span>
+                  <span className="font-mono-num text-white">
+                    {settings.touchJoystickOffset}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={20}
+                  step={1}
+                  value={settings.touchJoystickOffset}
+                  onChange={(e) =>
+                    onUpdateSettings({ touchJoystickOffset: Number(e.target.value) })
+                  }
+                  className="gb-slider"
+                />
+              </label>
+            </div>
+          </details>
+
           {/* Bottom actions */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
             <div className="flex items-center gap-4">
