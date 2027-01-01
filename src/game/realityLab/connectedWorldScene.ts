@@ -161,26 +161,37 @@ export function createConnectedWorldScene(): ConnectedWorldScene {
 
   // Landmark Highway Gateway Arches between regions
   addHighwayArch(0, -88, 0, 'GRIDBREAKER HQ', 'COMMAND & SHOWROOM NORTH', '#f59e0b');
+  addHighwayArch(0, -134, 0, 'START / FINISH', 'ULTIMATE TEST TRACK CIRCUIT', '#22d3ee');
   addHighwayArch(114, -55, Math.PI * 0.5, 'VELOCITY DISTRICT', 'DOWNTOWN SKYLINE EAST', '#60a5fa');
   addHighwayArch(78, -175, Math.PI * 0.5, 'STUNT ZONE', '360° LOOP & MEGA RAMPS', '#f97316');
   addHighwayArch(-116, -55, Math.PI * 0.5, 'THE OUTLANDS', 'CANYONS · DUNES · OASIS', '#84cc16');
 
+  // --- TRANSFORMATION SHOWCASE BAY (between HQ Start and Reality Lab North Gate) ---
+  const morphBayMat = mkMat(0x1e1b4b, 0.36, 0.45, { emissive: 0x312e81, emissiveIntensity: 0.45 });
+  const morphRingMat = mkMat(0xa78bfa, 0.25, 0.4, { emissive: 0x7c3aed, emissiveIntensity: 0.9 });
+  const nightEmissiveMats: THREE.MeshStandardMaterial[] = [morphRingMat];
+  addBox(hqGroup, 16, 0.09, 16, morphBayMat, 0, 0.01, -98);
+  const morphRing = new THREE.Mesh(track(new THREE.RingGeometry(6.2, 6.9, 36)), morphRingMat);
+  morphRing.rotation.x = -Math.PI / 2;
+  morphRing.position.set(0, 0.07, -98);
+  hqGroup.add(morphRing);
+
   // --- REGION 1: GRIDBREAKER HEADQUARTERS (x:-64..64, z:-208..-94) ---
-  const hqPadMat = mkMat(0x475569, 0.72, 0.16);
-  const hqAccentMat = mkMat(0xf59e0b, 0.35, 0.35, { emissive: 0x78350f, emissiveIntensity: 0.45 });
+  const hqPadMat = mkMat(0x3a4656, 0.66, 0.18);
+  const hqAccentMat = mkMat(0xf59e0b, 0.32, 0.38, { emissive: 0x78350f, emissiveIntensity: 0.65 });
   const hqSteelMat = mkMat(0x1e293b, 0.38, 0.78);
-  const hqGlassMat = mkMat(0x38bdf8, 0.08, 0.45, { transparent: true, opacity: 0.58 });
-  const nightEmissiveMats: THREE.MeshStandardMaterial[] = [];
+  const hqGlassMat = mkMat(0x38bdf8, 0.08, 0.45, { transparent: true, opacity: 0.64 });
+  nightEmissiveMats.push(hqAccentMat);
 
   addBox(hqGroup, 128, 0.06, 114, hqPadMat, 0, -0.04, -151);
   // Central Showroom Pavilion + Glowing Gold Trim + Control Tower
-  addBox(hqGroup, 42, 0.4, 24, mkMat(0x334155, 0.65, 0.25), 0, 0.2, -188);
+  addBox(hqGroup, 42, 0.4, 24, mkMat(0x334155, 0.58, 0.28), 0, 0.2, -188);
   addBox(hqGroup, 40, 11, 20, hqSteelMat, 0, 5.7, -188, true);
   addBox(hqGroup, 36, 7.2, 0.4, hqGlassMat, 0, 4.6, -177.9);
   addBox(hqGroup, 42, 0.65, 22, hqAccentMat, 0, 11.4, -188);
   // Control Tower overlooking the proving ground
   addBox(hqGroup, 10, 22, 10, hqSteelMat, -30, 11, -184, true);
-  const towerGlass = mkMat(0x7dd3fc, 0.1, 0.3, { emissive: 0x0284c7, emissiveIntensity: 0.45, transparent: true, opacity: 0.8 });
+  const towerGlass = mkMat(0x7dd3fc, 0.1, 0.3, { emissive: 0x0284c7, emissiveIntensity: 0.55, transparent: true, opacity: 0.85 });
   nightEmissiveMats.push(towerGlass);
   addBox(hqGroup, 13, 4.2, 13, towerGlass, -30, 22.5, -184);
   addBox(hqGroup, 14.5, 0.9, 14.5, hqSteelMat, -30, 25, -184);
@@ -432,13 +443,18 @@ export function createConnectedWorldScene(): ConnectedWorldScene {
       outlandsGroup.visible = streamTiers.outlands !== 'culled';
       outlandsDetailGroup.visible = streamTiers.outlands === 'full';
 
-      // Sync night emissive brightness across HQ, Velocity District, and streetlamps
+      // Sync night & storm emissive brightness + wet-asphalt reflection roughness across HQ, roads, and Velocity District
       if (lighting !== lastLighting) {
         lastLighting = lighting;
-        const glow = lighting === 'night' ? 1.45 : lighting === 'sunset' ? 0.65 : 0.2;
+        const glow = lighting === 'night' || lighting === 'rain' ? 1.85 : lighting === 'sunset' ? 0.78 : 0.25;
         for (const m of nightEmissiveMats) {
           m.emissiveIntensity = glow;
         }
+        const isWet = lighting === 'rain' || lighting === 'night';
+        roadMat.roughness = isWet ? 0.24 : 0.78;
+        roadMat.metalness = isWet ? 0.34 : 0.1;
+        hqPadMat.roughness = isWet ? 0.26 : 0.66;
+        hqPadMat.metalness = isWet ? 0.3 : 0.18;
       }
 
       // Move ambient city traffic smoothly when Velocity District is loaded

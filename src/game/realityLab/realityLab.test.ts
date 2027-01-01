@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  classifyTrackSegment,
+  computeInspectionOrbitCamera,
+  createTestTrackLapState,
+  getVehicleCatalog,
+  projectToRouteMap,
+  stepTestTrackLap,
+  ULTIMATE_TRACK_WAYPOINTS,
+} from './testTrackCore';
+import {
   applyCharacterLook,
   createInitialRoster,
   resolveCharacterCollisions,
@@ -861,6 +870,67 @@ describe('Shared Simulation Backbone & Parked-Vehicle Regressions', () => {
     }
     assert.equal(suv.speedAbs, 0);
     assert.equal(suv.wheelSpin, 0, 'parked SUV wheels stay completely still');
+  });
+});
+
+describe('Ultimate Test Track, Dirt Bike Steering & HQ Inspection', () => {
+  it('steers dirt bikes cleanly left and right with matching lean, fork angle, and yaw while keeping rider weight independent', () => {
+    const bikeLeft = createDirtBike('bike-cam', 'cam', 0, 0, 0);
+    const bikeRight = createDirtBike('bike-cam', 'cam', 0, 0, 0);
+    const bikeStraight = createDirtBike('bike-cam', 'cam', 0, 0, 0);
+    bikeLeft.parked = false;
+    bikeRight.parked = false;
+    bikeStraight.parked = false;
+
+    for (let i = 0; i < 40; i++) {
+      stepDirtBikePhysics(bikeLeft, { throttle: 0.7, brake: 0, steer: -1, lean: -0.85, riderWeight: 0 }, 1 / 60);
+      stepDirtBikePhysics(bikeRight, { throttle: 0.7, brake: 0, steer: 1, lean: 0.85, riderWeight: 0 }, 1 / 60);
+      stepDirtBikePhysics(bikeStraight, { throttle: 0.7, brake: 0, steer: 0, lean: 0, riderWeight: -1 }, 1 / 60);
+    }
+
+    assert.ok(bikeLeft.steerAngle < -0.2, `left steer must turn fork negative, got ${bikeLeft.steerAngle}`);
+    assert.ok(bikeLeft.leanAngle < -0.2, `left steer must lean bike left, got ${bikeLeft.leanAngle}`);
+    assert.ok(bikeLeft.heading < -0.15, `left steer must decrease heading (turn left), got ${bikeLeft.heading}`);
+
+    assert.ok(bikeRight.steerAngle > 0.2, `right steer must turn fork positive, got ${bikeRight.steerAngle}`);
+    assert.ok(bikeRight.leanAngle > 0.2, `right steer must lean bike right, got ${bikeRight.leanAngle}`);
+    assert.ok(bikeRight.heading > 0.15, `right steer must increase heading (turn right), got ${bikeRight.heading}`);
+
+    assert.equal(Math.abs(bikeStraight.heading) < 0.001, true, 'rider weight back must not introduce steering yaw');
+    assert.ok(bikeStraight.riderWeight < -0.8, 'rider weight shifts back smoothly');
+  });
+
+  it('classifies circuit segments, completes HQ lap timing loop, and keeps catalog grounded in all 6 fleet vehicles', () => {
+    assert.equal(classifyTrackSegment(0, -146).id, 'hq_start');
+    assert.equal(classifyTrackSegment(0, -96).id, 'transform_bay');
+    assert.equal(classifyTrackSegment(50, -60).id, 'the_wall');
+    assert.equal(classifyTrackSegment(-26, 22).id, 'waterfall');
+    assert.equal(classifyTrackSegment(160, -210).id, 'stunt_loop');
+    assert.equal(classifyTrackSegment(215, -55).id, 'velocity_straight');
+
+    const lap = createTestTrackLapState(0, -146);
+    stepTestTrackLap(lap, 0, -138, 0.1);
+    assert.equal(lap.lapStarted, true);
+    for (let i = 1; i <= 4; i++) {
+      const wp = ULTIMATE_TRACK_WAYPOINTS[i];
+      for (let t = 0; t < 30; t++) {
+        stepTestTrackLap(lap, wp.x, wp.z, 0.1);
+      }
+    }
+    const finish = stepTestTrackLap(lap, 0, -146, 0.1);
+    assert.equal(finish.completedLap, true);
+    assert.equal(lap.currentLap, 2);
+    assert.ok(lap.bestLapSec !== null && lap.bestLapSec >= 10);
+
+    const catalog = getVehicleCatalog();
+    assert.equal(catalog.length, 6);
+    assert.ok(catalog.every((c) => c.topSpeedKmh > 100));
+
+    const p = projectToRouteMap(0, -146);
+    assert.ok(p.mx > 0 && p.mx < 1 && p.my > 0 && p.my < 1);
+
+    const orb = computeInspectionOrbitCamera(10, 0, 20, 0, 0.3, 6);
+    assert.ok(orb.camX > 10 && orb.camY > 1.5);
   });
 });
 

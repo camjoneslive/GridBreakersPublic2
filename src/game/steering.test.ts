@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applySteeringCurve, smoothSteeringInput } from './steering';
+import {
+  applyPedalAxisCurve,
+  applySteeringCurve,
+  computeTrackPuckOffsetPx,
+  normalizeHorizontalTrackAxis,
+  normalizeVerticalTrackAxis,
+  normalizeVirtualStick2D,
+  smoothSteeringInput,
+} from './steering';
 
 test('analog steering curve respects small dead zone and enables fine 5% adjustments', () => {
   assert.equal(applySteeringCurve(0, 0.03), 0);
@@ -36,4 +44,51 @@ test('analog steering smoothing transitions smoothly and returns cleanly to zero
     steer = smoothSteeringInput(steer, 0, 1 / 60);
   }
   assert.equal(steer, 0, 'Steering must settle cleanly to exactly 0 when released');
+});
+
+test('vertical throttle/brake slider maps full 0/25/50/75/100% progressive range and full pixel travel', () => {
+  const trackTop = 500;
+  const trackHeight = 168;
+  const puckH = 36;
+  const pad = 22;
+  const centerY = trackTop + trackHeight * 0.5;
+  const usableHalf = (trackHeight - puckH) * 0.5 - pad;
+
+  assert.equal(normalizeVerticalTrackAxis(centerY, trackTop, trackHeight, puckH, pad), 0);
+  assert.ok(Math.abs(normalizeVerticalTrackAxis(centerY - usableHalf * 0.25, trackTop, trackHeight, puckH, pad) - 0.25) < 0.001);
+  assert.ok(Math.abs(normalizeVerticalTrackAxis(centerY - usableHalf * 0.5, trackTop, trackHeight, puckH, pad) - 0.5) < 0.001);
+  assert.ok(Math.abs(normalizeVerticalTrackAxis(centerY - usableHalf * 0.75, trackTop, trackHeight, puckH, pad) - 0.75) < 0.001);
+  assert.equal(normalizeVerticalTrackAxis(centerY - usableHalf, trackTop, trackHeight, puckH, pad), 1);
+  assert.equal(normalizeVerticalTrackAxis(centerY + usableHalf, trackTop, trackHeight, puckH, pad), -1);
+  assert.equal(applyPedalAxisCurve(1.0).throttle, 1.0);
+  assert.equal(applyPedalAxisCurve(-1.0).brake, 1.0);
+  assert.deepEqual(applyPedalAxisCurve(0.0), { throttle: 0, brake: 0 });
+  assert.ok(applyPedalAxisCurve(0.5).throttle > 0.35 && applyPedalAxisCurve(0.5).throttle < 0.65);
+
+  const fullTravelPx = computeTrackPuckOffsetPx(1, trackHeight, puckH, pad);
+  assert.ok(fullTravelPx >= 40, `Full slider puck travel must span container height, got ${fullTravelPx}px`);
+  assert.equal(computeTrackPuckOffsetPx(0, trackHeight, puckH, pad), 0);
+  assert.equal(computeTrackPuckOffsetPx(-1, trackHeight, puckH, pad), -fullTravelPx);
+});
+
+test('horizontal steer slider and 2D dirt bike stick preserve full independent axes', () => {
+  assert.equal(normalizeHorizontalTrackAxis(100, 0, 200, 44, 12), 0);
+  assert.equal(normalizeHorizontalTrackAxis(200, 0, 200, 44, 12), 1);
+  assert.equal(normalizeHorizontalTrackAxis(0, 0, 200, 44, 12), -1);
+
+  const leftOnly = normalizeVirtualStick2D(50, 100, 100, 100, 40);
+  assert.equal(leftOnly.x, -1);
+  assert.equal(leftOnly.y, 0);
+
+  const rightOnly = normalizeVirtualStick2D(150, 100, 100, 100, 40);
+  assert.equal(rightOnly.x, 1);
+  assert.equal(rightOnly.y, 0);
+
+  const upTuck = normalizeVirtualStick2D(100, 50, 100, 100, 40);
+  assert.equal(upTuck.x, 0);
+  assert.equal(upTuck.y, 1);
+
+  const downWheelie = normalizeVirtualStick2D(100, 150, 100, 100, 40);
+  assert.equal(downWheelie.x, 0);
+  assert.equal(downWheelie.y, -1);
 });

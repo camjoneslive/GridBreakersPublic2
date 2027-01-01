@@ -62,6 +62,17 @@ import {
   VehicleControllerRegistry,
 } from './simulationCore';
 import {
+  computeInspectionOrbitCamera,
+  ControlDebugSnapshot,
+  createTestTrackLapState,
+  projectToRouteMap,
+  stepTestTrackLap,
+  TRACK_JUMP_STATIONS,
+  TrackJumpStation,
+  TrackTelemetrySnapshot,
+  ULTIMATE_TRACK_WAYPOINTS,
+} from './testTrackCore';
+import {
   createExperimentRecorder,
   ExperimentRecorder,
   getReplayFrameAt,
@@ -243,6 +254,7 @@ export interface RealityLabSnapshot {
   showDiagnostics: boolean;
   metrics: ExperimentRecorder['metrics'];
   diagnostics: SimDiagnosticsSnapshot;
+  track: TrackTelemetrySnapshot;
 }
 
 function makeLabelTexture(text: string, color: string): THREE.CanvasTexture {
@@ -924,6 +936,13 @@ export interface RealityLabSystem {
   resetProps: () => void;
   resetExperiment: (vehicle: VehicleState) => void;
   detachOverlays: () => void;
+  setRawControlDebug: (rawSteer: number, rawPedal: number, rawLean: number) => void;
+  startInspection: (targetId: string) => void;
+  stopInspection: () => void;
+  setInspectionPose: (pose: 'idle' | 'walk' | 'run') => void;
+  triggerTransformShowcase: (vehicle: VehicleState) => void;
+  stopTransformShowcase: () => void;
+  jumpToStation: (stationId: TrackJumpStation['id'], vehicle: VehicleState) => void;
   getSnapshot: (vehicle: VehicleState) => RealityLabSnapshot;
   dispose: () => void;
 }
@@ -1111,6 +1130,26 @@ export function createRealityLabSystem(): RealityLabSystem {
   let lastElapsed = 0;
   let lastCamX = 0;
   let lastCamZ = 0;
+  const trackLap = createTestTrackLapState(FLEET_SPAWNS['car-cam'].spawnX, 0);
+  let inspectionTarget: string | null = null;
+  let inspectionPose: 'idle' | 'walk' | 'run' = 'idle';
+  let inspectionYaw = 0.65;
+  let inspectionPitch = 0.28;
+  let transformShowcaseActive = false;
+  let transformShowcaseTimer = 0;
+  const controlDebug: ControlDebugSnapshot = {
+    rawSteer: 0,
+    rawPedal: 0,
+    rawLean: 0,
+    throttle: 0,
+    brake: 0,
+    steer: 0,
+    riderWeight: 0,
+    bikeForkDeg: 0,
+    bikeYawRateDegS: 0,
+  };
+  let lastBikeHeading = fleet.camBike.heading;
+  const wetPavingMats: THREE.MeshStandardMaterial[] = [];
 
   const getActiveCameraMode = (): VehicleCameraMode => {
     if (!activeVehicleId) return cameraFirstPerson ? 'cockpit' : 'chase';
@@ -1195,7 +1234,9 @@ export function createRealityLabSystem(): RealityLabSystem {
   const hsD = HIGH_SPEED_STRAIGHT.maxZ - HIGH_SPEED_STRAIGHT.minZ;
   const hsCx = (HIGH_SPEED_STRAIGHT.minX + HIGH_SPEED_STRAIGHT.maxX) * 0.5;
   const hsCz = (HIGH_SPEED_STRAIGHT.minZ + HIGH_SPEED_STRAIGHT.maxZ) * 0.5;
-  addBox(hsW, 0.04, hsD, hsCx, 0.01, hsCz, mkMat(0xffffff, 0.7, 0.08, { map: straightAsphaltTex }));
+  const straightAsphaltMat = mkMat(0xffffff, 0.7, 0.08, { map: straightAsphaltTex });
+  wetPavingMats.push(straightAsphaltMat);
+  addBox(hsW, 0.04, hsD, hsCx, 0.01, hsCz, straightAsphaltMat);
   addBox(hsW, 0.05, 0.45, hsCx, 0.02, HIGH_SPEED_STRAIGHT.minZ, stripeMat);
   addBox(hsW, 0.05, 0.45, hsCx, 0.02, HIGH_SPEED_STRAIGHT.maxZ, stripeMat);
   for (const [mx, lbl] of [
@@ -1234,7 +1275,9 @@ export function createRealityLabSystem(): RealityLabSystem {
   }
 
   // Central Asphalt Vehicle Arena + 5-Vehicle Paddock Bay Lines (incl. Warhawk!)
-  addBox(40, 0.04, 34, 4, 0.01, -1, mkMat(0xffffff, 0.72, 0.08, { map: asphaltTex }));
+  const padAsphaltMat = mkMat(0xffffff, 0.72, 0.08, { map: asphaltTex });
+  wetPavingMats.push(padAsphaltMat);
+  addBox(40, 0.04, 34, 4, 0.01, -1, padAsphaltMat);
   addBox(40, 0.05, 0.45, 4, 0.025, -18, stripeMat);
   addBox(40, 0.05, 0.45, 4, 0.025, 16, stripeMat);
   addBox(56, 0.04, 0.38, 0, 0.02, -23.5, stripeMat);
@@ -1727,42 +1770,58 @@ export function createRealityLabSystem(): RealityLabSystem {
 
   const applyLightingPreset = (preset: LabLightingPreset) => {
     lightingPreset = preset;
-    if (preset === 'night') {
-      hemi.color.setHex(0x283e63);
-      hemi.groundColor.setHex(0x10141c);
-      hemi.intensity = 0.58;
-      sun.color.setHex(0x88b4e8);
-      sun.intensity = 0.42;
-      sun.position.set(-48, 62, -38);
-      floodlightBulbs.forEach((b) => { b.emissiveIntensity = 3.8; });
+    const isWet = preset === 'rain' || preset === 'night';
+    for (const m of wetPavingMats) {
+      m.roughness = preset === 'rain' ? 0.18 : preset === 'night' ? 0.30 : 0.72;
+      m.metalness = preset === 'rain' ? 0.42 : preset === 'night' ? 0.24 : 0.08;
+      m.envMapIntensity = isWet ? 1.55 : 0.9;
+    }
+    if (preset === 'rain') {
+      hemi.color.setHex(0x4b6a94);
+      hemi.groundColor.setHex(0x141b26);
+      hemi.intensity = 0.85;
+      sun.color.setHex(0x9bc4f2);
+      sun.intensity = 0.92;
+      sun.position.set(-40, 74, -32);
+      floodlightBulbs.forEach((b) => { b.emissiveIntensity = 4.2; });
       floodlightBeams.forEach((bm) => { bm.visible = true; });
-      floodlightPointLights.forEach((pl) => { pl.intensity = 65; });
+      floodlightPointLights.forEach((pl) => { pl.intensity = 72; });
+    } else if (preset === 'night') {
+      hemi.color.setHex(0x3a6499);
+      hemi.groundColor.setHex(0x121824);
+      hemi.intensity = 0.76;
+      sun.color.setHex(0xaad0ff);
+      sun.intensity = 0.88;
+      sun.position.set(-48, 62, -38);
+      floodlightBulbs.forEach((b) => { b.emissiveIntensity = 4.2; });
+      floodlightBeams.forEach((bm) => { bm.visible = true; });
+      floodlightPointLights.forEach((pl) => { pl.intensity = 78; });
     } else if (preset === 'sunset') {
       hemi.color.setHex(0xf9b27a);
-      hemi.groundColor.setHex(0x3a2a24);
-      hemi.intensity = 0.92;
+      hemi.groundColor.setHex(0x2d2433);
+      hemi.intensity = 0.98;
       sun.color.setHex(0xff8e47);
-      sun.intensity = 1.48;
-      sun.position.set(-92, 26, 48);
-      floodlightBulbs.forEach((b) => { b.emissiveIntensity = 1.6; });
+      sun.intensity = 1.72;
+      sun.position.set(-92, 24, 48);
+      floodlightBulbs.forEach((b) => { b.emissiveIntensity = 2.0; });
       floodlightBeams.forEach((bm) => { bm.visible = false; });
-      floodlightPointLights.forEach((pl) => { pl.intensity = 14; });
+      floodlightPointLights.forEach((pl) => { pl.intensity = 22; });
     } else if (preset === 'overcast') {
       hemi.color.setHex(0x9fb0c4);
       hemi.groundColor.setHex(0x3f444c);
       hemi.intensity = 1.05;
       sun.color.setHex(0xd4dce6);
-      sun.intensity = 0.72;
+      sun.intensity = 0.78;
       sun.position.set(22, 85, 18);
-      floodlightBulbs.forEach((b) => { b.emissiveIntensity = 0.5; });
+      floodlightBulbs.forEach((b) => { b.emissiveIntensity = 0.6; });
       floodlightBeams.forEach((bm) => { bm.visible = false; });
       floodlightPointLights.forEach((pl) => { pl.intensity = 0; });
     } else {
       hemi.color.setHex(0xcbe0f5);
       hemi.groundColor.setHex(0x45494f);
-      hemi.intensity = 1.12;
+      hemi.intensity = 1.18;
       sun.color.setHex(0xfff4e0);
-      sun.intensity = 1.55;
+      sun.intensity = 1.75;
       sun.position.set(68, 96, 54);
       floodlightBulbs.forEach((b) => { b.emissiveIntensity = 0.5; });
       floodlightBeams.forEach((bm) => { bm.visible = false; });
@@ -2535,6 +2594,35 @@ export function createRealityLabSystem(): RealityLabSystem {
         );
       }
 
+      // Record live control diagnostics for throttle/brake/steer/bike fork transparency
+      const activeBkDiag = activeVehicleId === 'bike-marcus' ? fleet.marcusBike : fleet.camBike;
+      const bikeYawDelta = wrapAngle(activeBkDiag.heading - lastBikeHeading);
+      lastBikeHeading = activeBkDiag.heading;
+      controlDebug.throttle = Number(bikeInput.throttle.toFixed(2));
+      controlDebug.brake = Number(bikeInput.brake.toFixed(2));
+      controlDebug.steer = Number(bikeInput.steer.toFixed(2));
+      controlDebug.riderWeight = Number((bikeInput.riderWeight ?? bikeRiderWeight).toFixed(2));
+      controlDebug.bikeForkDeg = Math.round((activeBkDiag.steerAngle * 180) / Math.PI);
+      controlDebug.bikeYawRateDegS = Math.round(((bikeYawDelta / Math.max(0.001, dt)) * 180) / Math.PI);
+
+      // Step Slow-Motion VX-01 Transformation Showcase (reuses real terrainVisualBlend + rideHeightOffset!)
+      if (transformShowcaseActive) {
+        transformShowcaseTimer += rawDt;
+        const duration = 6.5;
+        const p = Math.min(1, transformShowcaseTimer / duration);
+        // Smooth morph wave: street (0) -> rugged off-road armor (1) -> street (0)
+        const wave = p < 0.5 ? p * 2 : (1 - p) * 2;
+        const eased = wave * wave * (3 - 2 * wave);
+        vehicle.terrainVisualBlend = eased;
+        vehicle.rideHeightOffset = eased * 0.24;
+        if (transformShowcaseTimer >= duration) {
+          transformShowcaseActive = false;
+          vehicle.terrainVisualBlend = 0;
+          vehicle.rideHeightOffset = 0;
+          pushLog('Transformation showcase complete');
+        }
+      }
+
       // Step dirt bikes, Marcus's GT & Kane's Interceptor SUV with strict parked/owner isolation
       const mergedBikeInput: DirtBikeInput = {
         ...bikeInput,
@@ -2785,6 +2873,18 @@ export function createRealityLabSystem(): RealityLabSystem {
       } else if (activeVehicleId !== 'car-kane') {
         controllerReg.release('car-kane');
       }
+      // Step Ultimate Test Track circuit lap & segment tracking
+      const lapEv = stepTestTrackLap(trackLap, playerAnchor.x, playerAnchor.z, dt);
+      if (lapEv.completedLap) {
+        eventBus.publish({
+          type: 'vehicle_state',
+          participantA: activeVehicleId ?? 'cam',
+          detail: `Lap ${trackLap.currentLap - 1} (${trackLap.lastLapSec}s)`,
+          time: simClock.simTime,
+        }, 0.2);
+        pushLog(`Circuit Lap ${trackLap.currentLap - 1} completed: ${trackLap.lastLapSec}s`);
+      }
+
       // Track player water entry/exit events via shared event bus
       const pTerrNow = sampleFacilityTerrain(playerAnchor.x, playerAnchor.z);
       if (pTerrNow.inWater !== lastPlayerInWater) {
@@ -3137,7 +3237,12 @@ export function createRealityLabSystem(): RealityLabSystem {
         wp.spinPivot.rotation.z = -kaneSuv.wheelSpin;
       }
       const kaneAnchor = bodyguardRt.inSuv ? getSuvSeatWorld(kaneSuv, 'driver') : null;
-      kaneRig.update(kane, elapsedTime, kaneAnchor);
+      if (inspectionTarget === 'npc-bodyguard' && inspectionPose !== 'idle' && !bodyguardRt.inSuv) {
+        const previewKane = { ...kane, speed: inspectionPose === 'run' ? 6.2 : 2.3, posture: (inspectionPose === 'run' ? 'run' : 'walk') as CharacterState['posture'] };
+        kaneRig.update(previewKane, elapsedTime, null);
+      } else {
+        kaneRig.update(kane, elapsedTime, kaneAnchor);
+      }
 
       // Sync Cam + all 4 NPC rigs with REAL seat anchors (never hiding riders!)
       const activeMode = getActiveCameraMode();
@@ -3173,6 +3278,40 @@ export function createRealityLabSystem(): RealityLabSystem {
     updateCamera: (camera, dt, vehicle, camDistanceScale) => {
       const cam = getCam();
       const k = 1 - Math.exp(-9.5 * Math.min(0.05, dt));
+
+      // Non-destructive HQ Vehicle/Character Inspection or VX-01 Transformation Showcase orbit camera
+      if (transformShowcaseActive || inspectionTarget) {
+        const autoSpin = dt * (transformShowcaseActive ? 0.55 : 0.35);
+        inspectionYaw = wrapAngle(inspectionYaw + autoSpin + vehicleLookYaw * 0.08);
+        vehicleLookYaw *= 0.85;
+        let tx = vehicle.x;
+        let ty = vehicle.y;
+        let tz = vehicle.z;
+        let orbitDist = 6.2;
+        if (!transformShowcaseActive && inspectionTarget) {
+          if (inspectionTarget in FLEET_SPAWNS) {
+            const vc = getVehicleCenter(inspectionTarget as FleetVehicleId, vehicle);
+            tx = vc.x; ty = vc.y; tz = vc.z;
+            orbitDist = vc.kind === 'dirtbike' ? 3.8 : vc.kind === 'warhawk' || vc.kind === 'suv' ? 7.2 : 6.0;
+          } else {
+            const ch = inspectionTarget === 'npc-bodyguard' ? kane : roster.find((r) => r.id === inspectionTarget);
+            if (ch) {
+              tx = ch.x; ty = ch.y; tz = ch.z;
+              orbitDist = 3.1;
+            }
+          }
+        }
+        const orb = computeInspectionOrbitCamera(tx, ty, tz, inspectionYaw, inspectionPitch + vehicleLookPitch * 0.5, orbitDist);
+        camera.position.lerp(new THREE.Vector3(orb.camX, orb.camY, orb.camZ), k);
+        camera.lookAt(tx, orb.lookY, tz);
+        lastCamX = orb.camX;
+        lastCamZ = orb.camZ;
+        if (Math.abs(camera.fov - 46) > 0.25) {
+          camera.fov += (46 - camera.fov) * k;
+          camera.updateProjectionMatrix();
+        }
+        return;
+      }
 
       if (recorder.replaying && recorder.replayCamera !== 'follow') {
         const angle = recorder.replayCamera;
@@ -3688,7 +3827,118 @@ export function createRealityLabSystem(): RealityLabSystem {
           ],
           crashHistory: crashHistory.list(5),
         },
+        track: (() => {
+          const pPos = activeVehicleId ? getVehicleCenter(activeVehicleId, vehicle) : { x: cam.x, z: cam.z };
+          const pm = projectToRouteMap(pPos.x, pPos.z);
+          const targetLabel = inspectionTarget
+            ? inspectionTarget in FLEET_SPAWNS
+              ? FLEET_SPAWNS[inspectionTarget as FleetVehicleId].label
+              : inspectionTarget === 'npc-bodyguard'
+                ? 'Kane'
+                : roster.find((r) => r.id === inspectionTarget)?.name ?? inspectionTarget
+            : null;
+          return {
+            activeSegmentId: trackLap.activeSegmentId,
+            activeSegmentLabel: trackLap.activeSegmentLabel,
+            currentLap: trackLap.currentLap,
+            lapTimerSec: Number(trackLap.lapTimerSec.toFixed(1)),
+            bestLapSec: trackLap.bestLapSec,
+            playerMapX: pm.mx,
+            playerMapY: pm.my,
+            waypoints: ULTIMATE_TRACK_WAYPOINTS.map((wp, idx) => {
+              const p = projectToRouteMap(wp.x, wp.z);
+              return {
+                id: wp.id,
+                label: wp.label,
+                shortLabel: wp.shortLabel,
+                mx: p.mx,
+                my: p.my,
+                color: wp.color,
+                visited: (trackLap.visitedMask & (1 << idx)) !== 0,
+              };
+            }),
+            inspectionActive: inspectionTarget !== null,
+            inspectionTarget,
+            inspectionLabel: targetLabel,
+            inspectionPose,
+            transformShowcaseActive,
+            transformShowcasePct: transformShowcaseActive ? Math.round(Math.min(1, transformShowcaseTimer / 6.5) * 100) : 0,
+            controls: { ...controlDebug },
+          };
+        })(),
       };
+    },
+
+    setRawControlDebug: (rawSteer, rawPedal, rawLean) => {
+      controlDebug.rawSteer = Number(rawSteer.toFixed(2));
+      controlDebug.rawPedal = Number(rawPedal.toFixed(2));
+      controlDebug.rawLean = Number(rawLean.toFixed(2));
+    },
+
+    startInspection: (targetId) => {
+      transformShowcaseActive = false;
+      inspectionTarget = targetId;
+      vehicleLookYaw = 0;
+      vehicleLookPitch = 0;
+      pushLog(`HQ Inspection: ${targetId}`);
+    },
+
+    stopInspection: () => {
+      inspectionTarget = null;
+      inspectionPose = 'idle';
+      vehicleLookYaw = 0;
+      vehicleLookPitch = 0;
+    },
+
+    setInspectionPose: (pose) => {
+      inspectionPose = pose;
+    },
+
+    triggerTransformShowcase: (vehicle) => {
+      inspectionTarget = null;
+      transformShowcaseActive = true;
+      transformShowcaseTimer = 0;
+      triggerSlowMoPulse(simClock, 0.45, 2.2);
+      vehicle.terrainVisualBlend = 0;
+      vehicle.rideHeightOffset = 0;
+      pushLog('VX-01 Terrain Morph Showcase (Slow-Mo)');
+      eventBus.publish({ type: 'vehicle_state', participantA: 'car-cam', detail: 'Morph showcase', time: simClock.simTime }, 0.1);
+    },
+
+    stopTransformShowcase: () => {
+      transformShowcaseActive = false;
+      transformShowcaseTimer = 0;
+    },
+
+    jumpToStation: (stationId, vehicle) => {
+      const st = TRACK_JUMP_STATIONS.find((s) => s.id === stationId);
+      if (!st) return;
+      inspectionTarget = null;
+      transformShowcaseActive = false;
+      const y = sampleFacilityTerrain(st.x, st.z).y;
+      if (activeVehicleId === 'car-cam') {
+        vehicle.x = st.x; vehicle.z = st.z; vehicle.y = y; vehicle.heading = st.heading;
+        vehicle.vx = 0; vehicle.vz = 0; vehicle.speed = 0; vehicle.speedAbs = 0;
+      } else if (activeVehicleId === 'warhawk') {
+        warhawk.x = st.x; warhawk.z = st.z; warhawk.y = y; warhawk.heading = st.heading;
+        warhawk.vx = 0; warhawk.vz = 0; warhawk.speed = 0; warhawk.speedAbs = 0;
+      } else if (activeVehicleId === 'bike-cam') {
+        fleet.camBike.x = st.x; fleet.camBike.z = st.z; fleet.camBike.y = y; fleet.camBike.heading = st.heading;
+        fleet.camBike.vx = 0; fleet.camBike.vz = 0; fleet.camBike.speed = 0; fleet.camBike.speedAbs = 0;
+      } else if (activeVehicleId === 'bike-marcus') {
+        fleet.marcusBike.x = st.x; fleet.marcusBike.z = st.z; fleet.marcusBike.y = y; fleet.marcusBike.heading = st.heading;
+        fleet.marcusBike.vx = 0; fleet.marcusBike.vz = 0; fleet.marcusBike.speed = 0; fleet.marcusBike.speedAbs = 0;
+      } else if (activeVehicleId === 'car-marcus') {
+        fleet.marcusCar.x = st.x; fleet.marcusCar.z = st.z; fleet.marcusCar.y = y; fleet.marcusCar.heading = st.heading;
+        fleet.marcusCar.vx = 0; fleet.marcusCar.vz = 0; fleet.marcusCar.speed = 0; fleet.marcusCar.speedAbs = 0;
+      } else if (activeVehicleId === 'car-kane') {
+        kaneSuv.x = st.x; kaneSuv.z = st.z; kaneSuv.y = y; kaneSuv.heading = st.heading;
+        kaneSuv.vx = 0; kaneSuv.vz = 0; kaneSuv.speed = 0; kaneSuv.speedAbs = 0;
+      } else {
+        const cam = getCam();
+        cam.x = st.x; cam.z = st.z; cam.y = y; cam.yaw = st.heading;
+      }
+      pushLog(`Jumped to ${st.label}`);
     },
 
     dispose: () => {

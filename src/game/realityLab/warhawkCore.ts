@@ -6,7 +6,7 @@ import {
 import { LabSurfaceId } from './environmentCore';
 
 export type VehicleCameraMode = 'chase' | 'hood' | 'cockpit' | 'gunner';
-export type LabLightingPreset = 'daylight' | 'overcast' | 'sunset' | 'night';
+export type LabLightingPreset = 'daylight' | 'overcast' | 'sunset' | 'night' | 'rain';
 
 export interface LabVehicleTuning {
   suspensionStiffness: number; // 0.55..1.75

@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
 import { SteeringStyle, TouchControlName } from '../game/types';
+import {
+  computeTrackPuckOffsetPx,
+  normalizeHorizontalTrackAxis,
+  normalizeVerticalTrackAxis,
+  normalizeVirtualStick2D,
+} from '../game/steering';
 
 interface TouchControlsProps {
   steeringStyle: SteeringStyle;
@@ -126,15 +132,18 @@ const AnalogSteerSlider: React.FC<AnalogSteerSliderProps> = ({ onAnalogSteer, op
     const clamped = Math.max(-1, Math.min(1, norm));
     track.dataset.active = active ? 'true' : 'false';
     track.setAttribute('aria-valuenow', clamped.toFixed(2));
-    const pct = clamped * 38;
-    puck.style.transform = `translate3d(calc(-50% + ${pct.toFixed(2)}%), -50%, 0) scale(${active ? 1.06 : 1})`;
+    const trackW = track.clientWidth || 200;
+    const puckW = puck.offsetWidth || 44;
+    const offsetPx = computeTrackPuckOffsetPx(clamped, trackW, puckW, 12);
+    puck.style.transform = `translate3d(calc(-50% + ${offsetPx.toFixed(1)}px), -50%, 0) scale(${active ? 1.06 : 1})`;
     puck.style.left = '50%';
     puck.style.top = '58%';
+    const halfPct = 48;
     if (clamped >= 0) {
       fill.style.left = '50%';
-      fill.style.width = `${(clamped * 38).toFixed(2)}%`;
+      fill.style.width = `${(clamped * halfPct).toFixed(2)}%`;
     } else {
-      const w = Math.abs(clamped) * 38;
+      const w = Math.abs(clamped) * halfPct;
       fill.style.left = `${(50 - w).toFixed(2)}%`;
       fill.style.width = `${w.toFixed(2)}%`;
     }
@@ -165,8 +174,8 @@ const AnalogSteerSlider: React.FC<AnalogSteerSliderProps> = ({ onAnalogSteer, op
     const track = trackRef.current;
     if (!track) return 0;
     const rect = track.getBoundingClientRect();
-    const halfTravel = Math.max(58, rect.width * 0.40);
-    return Math.max(-1, Math.min(1, (clientX - originXRef.current) / halfTravel));
+    const puckW = puckRef.current?.offsetWidth || 44;
+    return normalizeHorizontalTrackAxis(clientX, rect.left, rect.width, puckW, 12);
   };
 
   const handleDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -180,8 +189,9 @@ const AnalogSteerSlider: React.FC<AnalogSteerSliderProps> = ({ onAnalogSteer, op
     } catch {
       // Fallback listeners handle cleanup
     }
-    renderPosition(0, true);
-    onAnalogSteer(e.pointerId, 0, true);
+    const norm = computeNorm(e.clientX);
+    renderPosition(norm, true);
+    onAnalogSteer(e.pointerId, norm, true);
   };
 
   const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -284,15 +294,18 @@ const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal, op
     track.dataset.active = active ? 'true' : 'false';
     track.setAttribute('aria-valuenow', clamped.toFixed(2));
 
-    // Up = positive norm -> negative CSS translateY
-    const pct = -clamped * 34;
+    // Pixel-exact vertical travel spanning the ENTIRE visible groove (-1 bottom .. +1 top)
+    const trackH = track.clientHeight || 168;
+    const puckH = puck.offsetHeight || 36;
+    const offsetPx = computeTrackPuckOffsetPx(-clamped, trackH, puckH, 22);
     puck.style.left = '50%';
     puck.style.top = '50%';
-    puck.style.transform = `translate3d(-50%, calc(-50% + ${pct.toFixed(2)}%), 0) scale(${active ? 1.05 : 1})`;
+    puck.style.transform = `translate3d(-50%, calc(-50% + ${offsetPx.toFixed(1)}px), 0) scale(${active ? 1.05 : 1})`;
 
+    const maxFillPct = 46;
     if (clamped >= 0.02) {
-      fill.style.top = `${(50 - clamped * 34).toFixed(2)}%`;
-      fill.style.height = `${(clamped * 34).toFixed(2)}%`;
+      fill.style.top = `${(50 - clamped * maxFillPct).toFixed(2)}%`;
+      fill.style.height = `${(clamped * maxFillPct).toFixed(2)}%`;
       fill.style.background = 'linear-gradient(0deg, #2563eb, #22d3ee)';
       fill.style.opacity = active ? '1' : '0';
       puck.style.borderColor = 'rgba(125, 211, 252, 0.95)';
@@ -301,7 +314,7 @@ const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal, op
     } else if (clamped <= -0.02) {
       const mag = Math.abs(clamped);
       fill.style.top = '50%';
-      fill.style.height = `${(mag * 34).toFixed(2)}%`;
+      fill.style.height = `${(mag * maxFillPct).toFixed(2)}%`;
       fill.style.background = 'linear-gradient(180deg, #ef4444, #f97316)';
       fill.style.opacity = active ? '1' : '0';
       puck.style.borderColor = 'rgba(252, 165, 165, 0.95)';
@@ -339,9 +352,9 @@ const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal, op
     const track = trackRef.current;
     if (!track) return 0;
     const rect = track.getBoundingClientRect();
-    const halfTravel = Math.max(48, rect.height * 0.36);
-    // Dragging UP gives negative deltaY -> positive throttle (+1)
-    return Math.max(-1, Math.min(1, (originYRef.current - clientY) / halfTravel));
+    const puckH = puckRef.current?.offsetHeight || 36;
+    // Full track center-anchored range so touching anywhere & sliding edge-to-edge reaches exact 0..100%!
+    return normalizeVerticalTrackAxis(clientY, rect.top, rect.height, puckH, 22);
   };
 
   const handleDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -355,8 +368,9 @@ const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal, op
     } catch {
       // Fallback listeners handle cleanup
     }
-    renderPosition(0, true);
-    onAnalogPedal(e.pointerId, 0, true);
+    const norm = computeNorm(e.clientY);
+    renderPosition(norm, true);
+    onAnalogPedal(e.pointerId, norm, true);
   };
 
   const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -412,10 +426,9 @@ const AnalogPedalSlider: React.FC<AnalogPedalSliderProps> = ({ onAnalogPedal, op
         <ChevronDown className="w-3.5 h-3.5 text-red-300/80" />
       </div>
 
-      {/* Live readout pill text centered vertically along right inner border? Put subtle left/top-free label */}
       <span
         ref={readoutRef}
-        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-0 text-[8px] font-mono-num font-bold tracking-wider uppercase text-slate-300/60 pointer-events-none opacity-0 sm:opacity-100"
+        className="absolute top-[22px] left-1/2 -translate-x-1/2 z-10 text-[9px] font-mono-num font-bold tracking-wider uppercase text-slate-200/90 pointer-events-none whitespace-nowrap"
       >
         GAS / BRK
       </span>
@@ -576,15 +589,17 @@ const AnalogLeanSlider: React.FC<AnalogLeanSliderProps> = ({ onAnalogLean, opaci
     const clamped = Math.max(-1, Math.min(1, norm));
     track.dataset.active = active ? 'true' : 'false';
     track.setAttribute('aria-valuenow', clamped.toFixed(2));
-    const pct = clamped * 38;
+    const trackW = track.clientWidth || 200;
+    const puckW = puck.offsetWidth || 34;
+    const offsetPx = computeTrackPuckOffsetPx(clamped, trackW, puckW, 10);
     puck.style.left = '50%';
     puck.style.top = '59%';
-    puck.style.transform = `translate3d(calc(-50% + ${pct.toFixed(2)}%), -50%, 0) rotate(${(clamped * 22).toFixed(1)}deg) scale(${active ? 1.06 : 1})`;
+    puck.style.transform = `translate3d(calc(-50% + ${offsetPx.toFixed(1)}px), -50%, 0) rotate(${(clamped * 22).toFixed(1)}deg) scale(${active ? 1.06 : 1})`;
     if (clamped >= 0) {
       fill.style.left = '50%';
-      fill.style.width = `${(clamped * 38).toFixed(2)}%`;
+      fill.style.width = `${(clamped * 46).toFixed(2)}%`;
     } else {
-      const w = Math.abs(clamped) * 38;
+      const w = Math.abs(clamped) * 46;
       fill.style.left = `${(50 - w).toFixed(2)}%`;
       fill.style.width = `${w.toFixed(2)}%`;
     }
@@ -617,8 +632,8 @@ const AnalogLeanSlider: React.FC<AnalogLeanSliderProps> = ({ onAnalogLean, opaci
     const track = trackRef.current;
     if (!track) return 0;
     const rect = track.getBoundingClientRect();
-    const halfTravel = Math.max(52, rect.width * 0.40);
-    return Math.max(-1, Math.min(1, (clientX - originXRef.current) / halfTravel));
+    const puckW = puckRef.current?.offsetWidth || 34;
+    return normalizeHorizontalTrackAxis(clientX, rect.left, rect.width, puckW, 10);
   };
 
   const handleDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -632,8 +647,9 @@ const AnalogLeanSlider: React.FC<AnalogLeanSliderProps> = ({ onAnalogLean, opaci
     } catch {
       // Fallback listeners handle cleanup
     }
-    renderPosition(0, true);
-    onAnalogLean(e.pointerId, 0, true);
+    const norm = computeNorm(e.clientX);
+    renderPosition(norm, true);
+    onAnalogLean(e.pointerId, norm, true);
   };
 
   const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -737,12 +753,22 @@ const BikeVirtualStick2D: React.FC<BikeVirtualStick2DProps> = ({
     const readout = readoutRef.current;
     if (!pad || !puck || !readout) return;
     pad.dataset.active = active ? 'true' : 'false';
-    const px = nx * 36;
-    const py = -ny * 36;
-    puck.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}%), calc(-50% + ${py.toFixed(1)}%), 0) scale(${active ? 1.07 : 1})`;
+    pad.setAttribute('data-steer', nx.toFixed(2));
+    pad.setAttribute('data-weight', ny.toFixed(2));
+    const padR = (pad.clientWidth || 138) * 0.5;
+    const puckR = (puck.offsetWidth || 50) * 0.5;
+    const maxPx = Math.max(24, padR - puckR - 6);
+    const px = nx * maxPx;
+    const py = -ny * maxPx;
+    puck.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}px), calc(-50% + ${py.toFixed(1)}px), 0) scale(${active ? 1.07 : 1})`;
     if (!active) readout.textContent = 'STEER · WT';
-    else if (Math.abs(ny) > 0.35) readout.textContent = ny > 0 ? 'TUCK FWD' : 'WHEELIE';
-    else readout.textContent = `LEAN ${Math.round(nx * 45)}°`;
+    else if (Math.abs(ny) > 0.35 && Math.abs(ny) > Math.abs(nx) * 0.9) {
+      readout.textContent = ny > 0 ? 'TUCK FWD' : 'WHEELIE';
+    } else if (Math.abs(nx) > 0.08) {
+      readout.textContent = `${nx < 0 ? 'L' : 'R'} ${Math.round(Math.abs(nx) * 100)}%`;
+    } else {
+      readout.textContent = 'CENTER';
+    }
   }, []);
 
   const resetStick = useCallback(() => {
@@ -770,11 +796,14 @@ const BikeVirtualStick2D: React.FC<BikeVirtualStick2DProps> = ({
   }, [resetStick]);
 
   const computeXY = (clientX: number, clientY: number) => {
-    const radius = 52;
-    const dx = Math.max(-1, Math.min(1, (clientX - originRef.current.x) / radius));
-    // Dragging UP => positive ny (+1 tuck forward), DOWN => negative (-1 lean back / wheelie)
-    const dy = Math.max(-1, Math.min(1, (originRef.current.y - clientY) / radius));
-    return { dx, dy };
+    const pad = padRef.current;
+    if (!pad) return { x: 0, y: 0 };
+    const rect = pad.getBoundingClientRect();
+    const puckR = (puckRef.current?.offsetWidth || 50) * 0.5;
+    const maxRadius = Math.max(28, rect.width * 0.5 - puckR - 6);
+    const centerX = originRef.current.x || rect.left + rect.width * 0.5;
+    const centerY = originRef.current.y || rect.top + rect.height * 0.5;
+    return normalizeVirtualStick2D(clientX, clientY, centerX, centerY, maxRadius);
   };
 
   return (
@@ -789,22 +818,24 @@ const BikeVirtualStick2D: React.FC<BikeVirtualStick2DProps> = ({
         e.stopPropagation();
         if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return;
         activePointerRef.current = e.pointerId;
-        originRef.current = { x: e.clientX, y: e.clientY };
+        const rect = e.currentTarget.getBoundingClientRect();
+        originRef.current = { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5 };
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
-        renderStick(0, 0, true);
-        onAnalogSteer(e.pointerId, 0, true);
-        onAnalogLean(e.pointerId, 0, true);
-        onRiderWeight?.(0);
+        const { x, y } = computeXY(e.clientX, e.clientY);
+        renderStick(x, y, true);
+        onAnalogSteer(e.pointerId, x, true);
+        onAnalogLean(e.pointerId, x * 0.85, true);
+        onRiderWeight?.(y);
       }}
       onPointerMove={(e) => {
         if (activePointerRef.current !== e.pointerId) return;
         e.preventDefault();
         e.stopPropagation();
-        const { dx, dy } = computeXY(e.clientX, e.clientY);
-        renderStick(dx, dy, true);
-        onAnalogSteer(e.pointerId, dx, true);
-        onAnalogLean(e.pointerId, dx * 0.85, true);
-        onRiderWeight?.(dy);
+        const { x, y } = computeXY(e.clientX, e.clientY);
+        renderStick(x, y, true);
+        onAnalogSteer(e.pointerId, x, true);
+        onAnalogLean(e.pointerId, x * 0.85, true);
+        onRiderWeight?.(y);
       }}
       onPointerUp={(e) => {
         if (activePointerRef.current !== e.pointerId) return;

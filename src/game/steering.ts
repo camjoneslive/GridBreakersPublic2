@@ -73,3 +73,77 @@ export function smoothSteeringInput(
   const next = current + (target - current) * k;
   return Math.abs(target) < 0.001 && Math.abs(next) < 0.002 ? 0 : next;
 }
+
+/**
+ * Maps a vertical pointer coordinate across a slider track's full usable travel
+ * into [-1 (bottom / full brake) .. 0 (center / coast) .. +1 (top / full gas)].
+ * Avoids anchor-at-touch dead ends so dragging edge-to-edge always hits 0..100%.
+ */
+export function normalizeVerticalTrackAxis(
+  clientY: number,
+  trackTop: number,
+  trackHeight: number,
+  puckSizePx: number,
+  paddingPx = 10,
+): number {
+  const usableHalf = Math.max(24, (trackHeight - puckSizePx) * 0.5 - paddingPx);
+  const centerY = trackTop + trackHeight * 0.5;
+  return Math.max(-1, Math.min(1, (centerY - clientY) / usableHalf));
+}
+
+/**
+ * Maps a horizontal pointer coordinate across a slider track's full usable travel
+ * into [-1 (left) .. 0 (center) .. +1 (right)].
+ */
+export function normalizeHorizontalTrackAxis(
+  clientX: number,
+  trackLeft: number,
+  trackWidth: number,
+  puckSizePx: number,
+  paddingPx = 10,
+): number {
+  const usableHalf = Math.max(24, (trackWidth - puckSizePx) * 0.5 - paddingPx);
+  const centerX = trackLeft + trackWidth * 0.5;
+  return Math.max(-1, Math.min(1, (clientX - centerX) / usableHalf));
+}
+
+/**
+ * Maps a 2D virtual stick pointer relative to pad center with independent
+ * clamped X (steer/lean) and Y (rider weight: +1 tuck forward / -1 lean back).
+ */
+export function normalizeVirtualStick2D(
+  clientX: number,
+  clientY: number,
+  centerX: number,
+  centerY: number,
+  maxRadiusPx: number,
+): { x: number; y: number } {
+  const r = Math.max(24, maxRadiusPx);
+  let dx = (clientX - centerX) / r;
+  let dy = (centerY - clientY) / r; // up = positive (+1 tuck forward)
+  const len = Math.hypot(dx, dy);
+  if (len > 1) {
+    dx /= len;
+    dy /= len;
+  }
+  return {
+    x: Math.max(-1, Math.min(1, dx)),
+    y: Math.max(-1, Math.min(1, dy)),
+  };
+}
+
+/**
+ * Computes pixel offset inside a track container so the puck travels the full
+ * track span rather than a tiny percentage of its own dimensions.
+ */
+export function computeTrackPuckOffsetPx(
+  norm: number,
+  trackSizePx: number,
+  puckSizePx: number,
+  paddingPx = 10,
+): number {
+  const clamped = Math.max(-1, Math.min(1, norm));
+  const usableHalf = Math.max(0, (trackSizePx - puckSizePx) * 0.5 - paddingPx);
+  return clamped * usableHalf;
+}
+

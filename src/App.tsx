@@ -421,6 +421,12 @@ export default function App() {
                   onSetAim={handleLabSetAim}
                   onSetFire={handleLabSetFire}
                   onReload={handleLabReload}
+                  onStartInspection={(id) => engineRef.current?.labStartInspection(id)}
+                  onStopInspection={() => engineRef.current?.labStopInspection()}
+                  onSetInspectionPose={(pose) => engineRef.current?.labSetInspectionPose(pose)}
+                  onTriggerTransformShowcase={() => engineRef.current?.labTriggerTransformShowcase()}
+                  onStopTransformShowcase={() => engineRef.current?.labStopTransformShowcase()}
+                  onJumpToStation={(st) => engineRef.current?.labJumpToStation(st)}
                   touchSettings={settings}
                 />
               ) : (

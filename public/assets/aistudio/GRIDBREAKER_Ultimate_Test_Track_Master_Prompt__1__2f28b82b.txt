@@ -1,0 +1,427 @@
+GRIDBREAKER — ULTIMATE TEST TRACK
+MASTER IMPLEMENTATION PROMPT
+One Connected Circuit • One Engineering Playground • Maximum Visual Impact
+
+ROLE
+Act as the lead game-engine, world-building, vehicle-physics, graphics, gameplay, audio, UI, and performance engineering team for GRIDBREAKER. Implement the Ultimate Test Track directly in the existing repository, integrating it with the current Reality Lab, vehicle systems, simulation backbone, and world architecture.
+
+PRIMARY OBJECTIVE
+Create a spectacular, continuous vehicle test circuit that begins and ends at a premium GRIDBREAKER HQ and connects specialized test segments. This must feel like one cohesive, high-quality game environment—not disconnected demos.
+
+The user has observed that the original city track had stronger visual quality than the current Reality Lab. Treat the original city track's lighting, rain, reflections, materials, atmosphere, post-processing, and environmental presentation as the visual benchmark. Inspect and reuse the strongest existing implementation rather than recreating an inferior version.
+
+CORE EXPERIENCE
+The player arrives at GRIDBREAKER HQ, inspects and selects a vehicle, drives onto one continuous circuit, experiences varied terrain and dedicated engineering showcases, then returns naturally to HQ. All vehicles must be available at the starting facility. The route must be fun to drive, visually impressive, physically meaningful, and useful for repeatable engineering tests.
+
+NON-NEGOTIABLE WORKING RULES
+1. Inspect the latest repository and current runtime before editing. The repository is the source of truth.
+2. Preserve working systems, especially WARHAWK, the original city track's visuals, current vehicle models, and functioning transformation technology.
+3. Do not rebuild the whole game or replace stable systems with simplified placeholders.
+4. Reuse existing rendering, weather, lighting, vehicle, camera, audio, world, and simulation systems wherever possible.
+5. The circuit must be one coherent world/route with natural road transitions and a return to HQ.
+6. Visual effects must correspond to actual simulation state.
+7. Work in staged, testable increments. Do not implement everything as one risky rewrite.
+8. Test actual control values and vehicle behavior, not just UI appearance.
+9. Keep mobile performance and touch usability in mind, while supporting desktop.
+10. Do not claim build, test, or runtime success unless checks were actually run and passed.
+11. Do not remove features to get a successful build. Fix root causes.
+12. If a sophisticated solver is not feasible yet, implement a credible, testable first version and label limitations honestly.
+
+PHASE 0 — INSPECT AND ESTABLISH BASELINE
+- Inspect current project structure, active world/scene entry points, route/track systems, vehicle selection and spawning, vehicle physics, touch controls, camera, rendering, lighting, weather, rain, audio, transformation systems, and tests.
+- Locate the original city track and identify exactly which rendering, lighting, weather, reflection, material, and post-processing features make it look better than the current Reality Lab.
+- Compare the city track visual pipeline with the Reality Lab and identify reusable components.
+- Trace throttle, brake, steering, and motorcycle lean from touch input through input state to vehicle physics.
+- Inspect the shared simulation backbone, fixed-step timing, vehicle controller ownership, parked-state handling, and diagnostics. Preserve and integrate them.
+- Establish build, TypeScript/lint, test, and runtime baselines before changes.
+- Record pre-existing failures accurately.
+
+PHASE 1 — MASTER WORLD AND CIRCUIT DESIGN
+Create one continuous circuit that leaves GRIDBREAKER HQ, passes through each test segment, and returns to the same facility. No accidental dead ends, broken connections, or confusing jumps between unrelated scenes.
+
+Include:
+- Clear start/finish line at HQ.
+- Natural exit road from vehicle staging.
+- Continuous main loop with distinct visual and physical sections.
+- Dedicated side test segments branching from and reconnecting to the main circuit where appropriate.
+- Road markings, signs, barriers, trackside markers, lighting, and segment identification.
+- Readable map/route overview at HQ and in the HUD.
+- Vehicle-safe transitions between surfaces and segments.
+- Substantial scale without overwhelming mobile performance.
+
+Use existing connected-world architecture and streaming/LOD. Preserve working Reality Lab and city content, integrating them rather than deleting or replacing them with empty placeholders.
+
+PHASE 2 — GRIDBREAKER HQ: GARAGE, SHOWROOM, CHARACTER INSPECTION
+Make HQ the polished starting hub and natural return point.
+
+Vehicle roster:
+1. Cam's car.
+2. Marcus's car.
+3. Cam's dirt bike.
+4. Marcus's dirt bike.
+5. GRIDBREAKER WARHAWK — three-person rugged off-road buggy with turret.
+6. Kane's bodyguard interceptor SUV.
+
+HQ requirements:
+- Display all available vehicles in a premium garage/showroom.
+- Let the player select and spawn any vehicle at the start area.
+- Show actual vehicle name and available specifications from real configuration/telemetry; never invent values.
+- Provide walk-around inspection with smooth camera orbit and close-ups of tires, wheels, suspension, bodywork, cockpit, and details.
+- Use strong showroom lighting and materials so model quality can be judged.
+- Include repair/reset and vehicle return stations.
+- Include a character inspection area using actual game character models and rigs, with full-body and close-up views of face, clothing, proportions, and equipment.
+- Allow inspection of available idle/walk/run animations where supported.
+- Keep the interface intuitive on phone and desktop.
+- Make the circuit entrance obvious and physically connected to staging.
+- Inspection must not alter live player state or create duplicate controllers.
+
+PHASE 3 — ULTIMATE TERRAIN CIRCUIT
+Build a substantial main circuit that tests real vehicle behavior and looks spectacular.
+
+Include:
+- Smooth high-speed asphalt and long straights.
+- Tight technical corners and sweeping bends.
+- Steep climbs and descents.
+- Blind hill crests and elevation changes.
+- Suspension-testing bumps, whoops, and uneven transitions.
+- Rock gardens with varied rock sizes and real collision.
+- Gravel corners with tire slip, dust, and stone kick-up.
+- Rough dirt trails and compacted earth.
+- Muddy/wet sections where supported.
+- Banked turns, off-camber slopes, side inclines, and cambered road transitions.
+- Jumps and landing zones with safe runoff.
+- Optional technical motorcycle route and longer rough sections for WARHAWK/SUV.
+
+Terrain interaction:
+- Surface materials influence grip, tire slip, rolling resistance, suspension, audio, and particles.
+- Gravel produces appropriate dust and stones, not generic smoke.
+- Dirt and mud have distinct appearance and handling.
+- Rocks have correct collision and are not decorative pass-through objects.
+- Bumps/whoops produce meaningful suspension compression and rebound.
+- Hill crests and landings affect chassis pitch, weight transfer, and suspension.
+- Use shared vehicle foundations with specialized physics per vehicle.
+- Avoid hidden collision, abrupt invisible terrain edges, and wheel-catching geometry.
+
+Environment:
+- Convincing mountains, valleys, forests, vegetation, rock formations, distant scenery, and trackside details.
+- Natural transitions between asphalt, gravel, dirt, mud, rock, and grass.
+- Atmospheric depth and a strong sense of scale.
+- Believable lighting/shadows within mobile budgets.
+- Intentional art direction; avoid random or repetitive procedural scenery.
+
+PHASE 4 — VISUAL QUALITY: MATCH OR EXCEED THE ORIGINAL CITY TRACK
+This is a top priority. The user explicitly reports that the original city track looked better than the current Reality Lab.
+
+Compare the city track and Reality Lab. Identify and reuse the strongest working parts of:
+- Lighting and time-of-day presentation.
+- Sky, clouds, fog, atmospheric perspective, environmental depth.
+- Rain and wet-surface response.
+- Reflections and specular highlights.
+- Materials, textures, roughness, normal maps, surface detail.
+- Shadow quality and contact shadows.
+- Post-processing and color grading.
+- Headlights, taillights, emissive lights, track lighting.
+- Camera exposure and visual effects.
+- Road markings, barriers, vegetation, and environmental assets.
+
+Establish a shared visual-quality pipeline so HQ, terrain circuit, THE WALL, waterfall, stunt zone, and transformation area share a consistent quality baseline. Avoid one district having a noticeably weaker renderer or lighting setup.
+
+Weather/lighting modes:
+- Bright clear daylight.
+- Golden-hour sunset.
+- Overcast dramatic skies.
+- Rain and wet road conditions.
+- Night driving with headlights, track lights, and reflective surfaces.
+- Smooth transitions where supported.
+
+Rain/wet conditions:
+- Visible rain with sensible intensity and direction.
+- Wet asphalt and appropriate reflections.
+- Water accumulation/runoff where practical.
+- Tire spray and surface-specific particles.
+- Rain audio and environmental ambience.
+- Grip changes only when physically supported and properly tuned.
+- Control particle and reflection costs for mobile.
+
+Visual quality must come from coherent lighting, materials, environment composition, and camera presentation—not simply more particles or post-processing. Preserve frame pacing.
+
+PHASE 5 — THE WALL: CONCRETE CRASH TEST STRIP
+Create a dedicated crash-test segment branching from the main circuit and reconnecting safely.
+
+Facility:
+- Long straight acceleration runway.
+- Start line/countdown.
+- Distance markers and speed measurement.
+- Large, visibly reinforced concrete crash wall anchored to a solid foundation.
+- High-speed camera positions and cinematic viewpoints.
+- Safe exit/return route.
+- Repair/reset area.
+- Clear test signage.
+
+Crash behavior:
+- Support available cars, dirt bikes, WARHAWK, and SUV.
+- Use actual collision/physics.
+- Show actual deformation and component damage where implemented.
+- Capture front-end deformation, hood/bumper movement, body buckling, glass damage, wheel/suspension response, debris, dust, sparks, and material-specific effects where supported.
+- Damage must affect vehicle behavior. Avoid health-bar-only solutions, generic explosions, or simple bounce-back.
+- Use shared material/impact pipeline.
+- Keep collision geometry consistent with visible deformation; no invisible intact colliders after visible damage.
+
+Cinematic slow motion:
+- Smooth tracking camera as the vehicle approaches.
+- At impact, slow the actual simulation coherently, not just animation/camera.
+- Multiple views: front, side, wheel/suspension close-up, cockpit, impact close-up, wide.
+- Show deformation, debris, dust, glass, suspension compression, and component movement clearly.
+- Return safely to normal time.
+- Sequence must be skippable and replayable.
+- Use stable collision substeps to reduce tunneling and unstable contacts.
+
+Realism:
+The target is a convincing BeamNG-style crash-destruction experience, but do not falsely claim full BeamNG-equivalent soft-body simulation. Use the strongest real deformation and component-damage technology supported by the current architecture. A hybrid of authored deformation zones, component damage, and more detailed soft-body/node-beam methods for selected vehicles is acceptable. Prioritize convincing, physically consistent results over exaggerated effects.
+
+Crash report should use actual available data:
+- Vehicle/configuration.
+- Impact speed.
+- Mass if known.
+- Impact angle.
+- Estimated impact energy.
+- Deformation and component damage.
+- Suspension/wheel response.
+- Relevant collision events.
+- Replay reference if available.
+
+PHASE 6 — WATERFALL AND AQUATICS SEGMENT
+Create a dramatic waterfall test zone connected to the main circuit.
+
+Environment:
+- Elevated rocky terrain and prominent waterfall flowing into a deep pool.
+- Vehicle ramp/launch path.
+- Shallow water crossing and channel.
+- Deep immersion area.
+- Waterfall impact zone.
+- Natural rock, vegetation, mist, foam, wet surfaces, and scenery.
+
+Interactions:
+- Vehicle entry produces coherent splash/displacement.
+- Tires generate spray and wakes.
+- Vehicles leaving water show dripping/runoff where feasible.
+- Rocks/obstacles influence flow, foam, and turbulence visuals.
+- Characters produce body-driven splashes where supported.
+- Deep water supports immersion, drag, buoyancy, and underwater camera behavior where implemented.
+- Different vehicle weights/shapes produce different results based on actual physics.
+- Ripples, droplets, foam, mist, and wakes respond to events, not random decoration.
+- Connect water events to vehicle physics, audio, camera, particles, wetness, and telemetry.
+
+Use a scalable hybrid:
+- Efficient shader water for broad surfaces.
+- Local flow/heightfield or equivalent for waterfall and selected channels where feasible.
+- Particles/meshes for impact splashes, droplets, foam, spray, and wakes.
+- Local buoyancy, drag, and displacement for active vehicles/objects.
+- No expensive full-world fluid simulation.
+
+Cinematic presentation:
+- Camera tracks vehicle entry.
+- Slow motion captures impact, displacement, droplets, wheel spray, body entry, waves, and runoff.
+- Replay from side, front, underwater, and wide views where supported.
+- Skippable and resettable.
+
+PHASE 7 — HOT WHEELS-STYLE EXTREME STUNT ZONE
+Create a visually bold, playful, high-energy stunt section with oversized track geometry. Use original GRIDBREAKER design language; do not use copyrighted logos or branding.
+
+Include:
+- Giant vertical loops.
+- Corkscrews and spirals.
+- Elevated track sections.
+- Large ramps and jumps.
+- Banked turns.
+- Multiple connected stunt paths.
+- Safe runoffs and recovery/reset points.
+- Track supports and convincing structural placement.
+- Clear approach lines and readable geometry.
+
+Vehicle-specific routes:
+- Motorcycles: narrow technical routes and jumps suited to two-wheel handling.
+- WARHAWK: larger, rougher ramps and appropriate landing areas.
+- Cars: high-speed loop and jump routes appropriate to their physics.
+- Do not force vehicles into geometry they cannot physically navigate. Provide optional routes and signage.
+
+Ensure geometry is physically solid, collision-aligned, and driveable. Avoid invisible barriers, broken seams, floating supports, or impossible transitions.
+
+PHASE 8 — SLOW-MOTION TRANSFORMATION SHOWCASE
+Create a dedicated transformation showcase area using the project's existing transformation technology.
+
+Requirements:
+- Transformation platform/presentation bay connected to the circuit.
+- Actual supported vehicle/character transformation systems and assets.
+- Dramatic controlled lighting and camera paths.
+- Close-up mechanical and wide hero views.
+- Slow-motion timing affects the actual transformation sequence.
+- Multiple camera angles and replay.
+- Inspection mode to observe mechanisms.
+- Clear reset/repeat controls.
+- Do not invent transformation functionality if existing technology does not support it. Inspect and integrate what exists; report missing functionality.
+
+PHASE 9 — CONTROLS: FULL-RANGE THROTTLE/BRAKE AND MOTORCYCLE STEERING
+This is a critical gameplay blocker and must be corrected before declaring the circuit ready.
+
+A. Progressive throttle and brake
+The user reports that throttle and brake currently move only a small amount up/down and do not use their full range.
+
+Trace:
+Touch position → normalized input → control state → vehicle input → drivetrain/brake force → vehicle response.
+
+Requirements:
+- Map full intended touch travel to normalized 0.0–1.0.
+- Ensure full visible control travel maps to full input range.
+- Progressive throttle/brake, not binary buttons.
+- Smooth, predictable response and appropriate filtering without excessive lag.
+- Return to zero reliably when released.
+- Prevent stuck inputs, pointer/touch capture bugs, and simultaneous control conflicts.
+- Ensure throttle and brake do not share or overwrite state accidentally.
+- Ensure input scaling is not applied twice in UI and physics.
+- 100% input means full intended control demand, not arbitrary unrealistic force multiplication.
+- Add debug readout/test mode for raw touch position, normalized throttle/brake, and resulting vehicle input.
+- Test at 0%, 25%, 50%, 75%, and 100%.
+
+B. Motorcycle steering currently does not work correctly
+The user reports motorcycles do not steer left or right. Treat this as a priority bug.
+
+Trace:
+Touch left/right → normalized steering → bike controller → steering geometry/lean → front wheel orientation and vehicle yaw response.
+
+Requirements:
+- Left/right touch input produces actual directional steering and vehicle response.
+- Coordinate steering with bike lean and rider body positioning.
+- Use motorcycle-appropriate two-wheel dynamics, not car steering logic.
+- Support countersteering/lean response appropriate to current physics model and speed.
+- At low speed, maintain controllable steering without unstable snapping.
+- At higher speed, produce stable lean and directional response.
+- Front wheel visibly turns where appropriate; chassis/rider lean matches physical response.
+- Verify both directions and transitions through center.
+- Ensure no other control/camera input consumes steering gesture.
+- Diagnostics for raw/normalized steering, lean target, front-wheel steering angle, and yaw/turn response.
+
+C. Rider body positioning
+- Left thumb up/down controls rider body position forward/back.
+- Affect weight distribution and bike response where physics supports it.
+- Smooth movement and return behavior.
+- Do not couple body position to steering by mistake.
+
+D. Input lifecycle
+- Handle touch start, move, release, cancellation, pointer loss, focus loss, pause, vehicle change, and dismount.
+- Clear input state when controller ownership changes.
+- Player input affects only the currently controlled vehicle.
+- Automated tests for normalization, full-range mapping, release, steering direction, and ownership.
+- Test actual touch gameplay, not just desktop mouse emulation.
+
+PHASE 10 — CAMERA, AUDIO, HUD, AND PRESENTATION
+Camera:
+- Shared framework for all vehicles.
+- Cars/SUV: hood, cockpit/first-person, third-person chase.
+- Motorcycles: chase and rider/helmet first-person with correct rider positioning.
+- WARHAWK: chase, cockpit, and gunner view where supported.
+- Smooth transitions, collision-aware placement, suspension-aware response, and appropriate impact motion.
+- Avoid clipping, excessive shake, and disorientation.
+- Cinematic cameras for THE WALL, waterfall, and transformation showcase.
+
+Audio:
+- Reuse simulation-driven vehicle audio.
+- Surface-specific tire audio for asphalt, gravel, dirt, mud, and rocks.
+- Engine RPM/load/gear/boost, shifting, engine braking, exhaust, suspension, landing, and impact sounds.
+- Waterfall ambience, water entry, spray, wakes, and underwater transitions.
+- Stunt wind, landing, and structural sounds.
+- HQ ambience and vehicle start/stop/inspection sounds where appropriate.
+- Correct positioning and cleanup on reset/despawn.
+- Avoid duplicating/stacking sources every frame.
+
+HUD/presentation:
+- Segment signs and labels.
+- Start/finish timing and lap counter.
+- Route map and current segment indicator.
+- Contextual vehicle telemetry.
+- Cinematic transitions must not obstruct normal driving.
+- Clean HUD with optional detailed diagnostics.
+
+PHASE 11 — TESTING, PERFORMANCE, AND ACCEPTANCE
+Add/update tests for:
+- Route connectivity and return to HQ.
+- Vehicle selection and spawn lifecycle.
+- Full-range throttle/brake mapping.
+- Motorcycle steering both directions and lean response.
+- Rider body positioning.
+- Input release, cancellation, pause, and vehicle switching.
+- Surface-dependent grip and audio parameters.
+- Suspension over bumps, rocks, jumps, and landings.
+- THE WALL collision, damage, slow motion, replay, and reset.
+- Water entry/exit and event propagation.
+- Stunt collision and route transitions.
+- Transformation replay/reset where supported.
+- Inspection not altering live simulation state.
+- Cleanup of entities, effects, cameras, and audio.
+
+Performance:
+- Profile rendering and simulation hotspots.
+- Use LOD, instancing, culling, object pools, and streaming.
+- Limit particles, debris, rain, reflections, and shadows by device capability.
+- Avoid per-frame allocations in hot paths.
+- Keep physics stable during frame-rate drops.
+- Preserve visual quality through art direction and efficient rendering, not brute-force settings.
+- Diagnostics for frame time, physics time, active objects, and effect counts where practical.
+- Test mobile touch usability/performance. Do not claim a specific FPS without measuring on the actual device.
+
+IMPLEMENTATION ORDER
+Do not attempt a risky all-at-once rewrite.
+
+1. Audit current project and establish baseline. Identify and preserve the original city track's best visual pipeline.
+2. Fix full-range throttle/brake and motorcycle steering. Verify actual touch path.
+3. Establish HQ staging, vehicle selection/inspection, and character inspection.
+4. Design and implement continuous circuit route and return path.
+5. Build main terrain circuit with meaningful surfaces and elevation.
+6. Bring city track visual quality into the experience; implement shared weather/lighting presentation.
+7. Build THE WALL and verify real collision, deformation, component damage, slow motion, and replay.
+8. Build waterfall segment and connect water interactions.
+9. Build Hot Wheels-style stunt segment and validate geometry/collision.
+10. Integrate existing transformation showcase.
+11. Connect route HUD, telemetry, audio, camera, repair/reset, and engineering reports.
+12. Run full build, tests, runtime checks; profile and optimize.
+
+If the work cannot be completed within the current execution budget, complete the current safe stage, leave the project runnable, and provide a precise continuation checklist. Do not leave partially edited files or knowingly broken build state.
+
+FINAL ACCEPTANCE CHECKLIST
+- Experience starts at GRIDBREAKER HQ.
+- All six vehicles are available for selection and inspection.
+- Character models can be inspected using actual game models.
+- Continuous circuit leaves HQ, visits implemented segments, and returns to HQ.
+- Terrain sections are visually distinct and physically meaningful.
+- Original city track's best visual quality has been identified and reused, or gaps are documented.
+- Lighting, rain, wet surfaces, reflections, and atmosphere are coherent across the circuit.
+- Throttle and brake use full normalized range and release correctly.
+- Motorcycles steer left/right and lean appropriately.
+- THE WALL uses actual collision and implemented deformation/damage, with coherent simulation slow motion and replay.
+- Water interactions respond to actual vehicle/object events.
+- Stunt geometry is driveable and collision-aligned.
+- Transformation showcase uses real supported systems and is repeatable.
+- No working vehicle, WARHAWK behavior, city-track feature, or simulation system was silently removed/downgraded.
+- Build, TypeScript/lint, and relevant tests have been run; actual results are reported.
+- Runtime checks and device limitations are honestly documented.
+- Mobile usability and performance are considered and measured where possible.
+
+FINAL REPORT
+Return a concise, factual report:
+1. What was inspected.
+2. What was implemented and important files/modules.
+3. What was reused from the original city track.
+4. Circuit segments completed and remaining.
+5. Control bugs fixed and measured input behavior.
+6. Vehicle physics, crash, water, stunt, and transformation maturity.
+7. Build/test/runtime results exactly as observed.
+8. Performance notes and known limitations.
+9. Best next specific subsystem to perfect.
+
+FINAL DIRECTION
+The Ultimate Test Track must deliver both spectacle and engineering value. The player should be excited to drive it, while every section produces meaningful physical behavior and useful test information. Make the environment beautiful, controls dependable, vehicles satisfying, and systems genuinely connected.
+
+Do not settle for a visually connected route with fake physics. Do not settle for technically connected systems in an uninspiring environment. We need both.
+
+GRIDBREAKER ULTIMATE TEST TRACK
+One circuit. Every vehicle. Every terrain. Every test. Back to HQ.

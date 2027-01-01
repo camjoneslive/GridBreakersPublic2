@@ -313,13 +313,13 @@ export function stepDirtBikePhysics(
 
   // Speed-sensitive steering geometry & counter-steer lean
   const speedRatio = Math.min(1, absSpd / 28);
-  const targetSteerAngle = steerIn * (0.58 - speedRatio * 0.34);
-  bike.steerAngle += (targetSteerAngle - bike.steerAngle) * Math.min(1, safeDt * 15);
+  const targetSteerAngle = steerIn * (0.66 - speedRatio * 0.30);
+  bike.steerAngle += (targetSteerAngle - bike.steerAngle) * Math.min(1, safeDt * 18);
 
-  const coupledLean = steerIn * (0.30 + speedRatio * 0.36);
+  const coupledLean = steerIn * (0.34 + speedRatio * 0.38);
   const manualLean = leanIn * 0.68;
-  const targetLean = clampIn(coupledLean + manualLean, -0.82, 0.82);
-  bike.leanVel += ((targetLean - bike.leanAngle) * 36 - bike.leanVel * 9.2) * safeDt;
+  const targetLean = clampIn(coupledLean + manualLean, -0.84, 0.84);
+  bike.leanVel += ((targetLean - bike.leanAngle) * 42 - bike.leanVel * 9.5) * safeDt;
   bike.leanAngle = clampIn(bike.leanAngle + bike.leanVel * safeDt, -1.25, 1.25);
 
   bike.braking = false;
@@ -366,9 +366,9 @@ export function stepDirtBikePhysics(
     const latKill = Math.min(1, (8.8 + grip * 7.6) * safeDt);
     latSpeed *= 1 - latKill;
 
-    const steerTurn = bike.steerAngle * Math.min(1, Math.abs(fwdSpeed) / 2.2) * (fwdSpeed >= 0 ? 1 : -1) * 3.15;
-    const leanTurn = bike.leanAngle * (0.45 + speedRatio * 1.5) * (fwdSpeed >= 0 ? 1 : -0.4);
-    bike.heading += (steerTurn + leanTurn) * Math.min(1.15, grip) * safeDt;
+    const steerTurn = bike.steerAngle * Math.min(1, Math.abs(fwdSpeed) / 1.35) * (fwdSpeed >= 0 ? 1 : -1) * 3.65;
+    const leanTurn = bike.leanAngle * (0.52 + speedRatio * 1.65) * (fwdSpeed >= 0 ? 1 : -0.45);
+    bike.heading += (steerTurn + leanTurn) * Math.min(1.18, grip) * safeDt;
 
     // Wheelie lift when rider shifts weight back (-1) under strong acceleration in gears 1..3!
     const wheelieDrive = throttle > 0.55 && bike.gear <= 3 && bike.riderWeight < -0.15 && fwdSpeed > 3 && fwdSpeed < 29;

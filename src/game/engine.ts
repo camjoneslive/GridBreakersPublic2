@@ -44,6 +44,7 @@ import {
   triggerRagdoll,
 } from './realityLab/realityLabWorld';
 import { LabLightingPreset, LabVehicleTuning } from './realityLab/warhawkCore';
+import { TrackJumpStation } from './realityLab/testTrackCore';
 import { ReplayCameraAngle } from './realityLab/experimentCore';
 import {
   clampToConnectedWorldBounds as clampToFacilityBounds,
@@ -535,8 +536,9 @@ export class GameEngine {
     const inLab = !inGarage && this.gameState !== GameState.Title && this.mode === GameMode.RealityLab;
     const inNightfall = !inGarage && !inShift && !inStunt && !inLab;
 
+    const labRainActive = inLab && this.realityLab?.lightingPreset === 'rain';
     if (this.environment) this.environment.group.visible = inNightfall;
-    if (this.rain) this.rain.mesh.visible = inNightfall;
+    if (this.rain) this.rain.mesh.visible = inNightfall || labRainActive;
     if (this.nightHemiLight) this.nightHemiLight.visible = inNightfall;
     if (this.nightRimLight) this.nightRimLight.visible = inNightfall;
     if (this.moonLight) this.moonLight.visible = inNightfall;
@@ -831,22 +833,34 @@ export class GameEngine {
 
   private applyLabSkyColors(preset: LabLightingPreset): void {
     if (!this.scene || !(this.scene.background instanceof THREE.Color) || !(this.scene.fog instanceof THREE.FogExp2)) return;
-    if (preset === 'night') {
-      this.scene.background.setHex(0x0b1220);
-      this.scene.fog.color.setHex(0x0d1626);
-      this.scene.fog.density = 0.0036;
+    if (preset === 'rain') {
+      this.scene.background.setHex(0x0c1728);
+      this.scene.fog.color.setHex(0x132238);
+      this.scene.fog.density = 0.0038;
+      if (this.renderer) this.renderer.toneMappingExposure = 1.18;
+    } else if (preset === 'night') {
+      this.scene.background.setHex(0x091326);
+      this.scene.fog.color.setHex(0x0d172c);
+      this.scene.fog.density = 0.0031;
+      if (this.renderer) this.renderer.toneMappingExposure = 1.24;
     } else if (preset === 'sunset') {
       this.scene.background.setHex(0xc26e4f);
       this.scene.fog.color.setHex(0xd48b63);
-      this.scene.fog.density = 0.0028;
+      this.scene.fog.density = 0.0025;
+      if (this.renderer) this.renderer.toneMappingExposure = 1.08;
     } else if (preset === 'overcast') {
       this.scene.background.setHex(0x8896a6);
       this.scene.fog.color.setHex(0x97a4b3);
-      this.scene.fog.density = 0.0031;
+      this.scene.fog.density = 0.0029;
+      if (this.renderer) this.renderer.toneMappingExposure = 1.04;
     } else {
-      this.scene.background.setHex(0x9cb6ce);
-      this.scene.fog.color.setHex(0xbdcfde);
-      this.scene.fog.density = 0.0024;
+      this.scene.background.setHex(0x8eb8dc);
+      this.scene.fog.color.setHex(0xb8cfe4);
+      this.scene.fog.density = 0.0021;
+      if (this.renderer) this.renderer.toneMappingExposure = 1.02;
+    }
+    if (this.rain && this.mode === GameMode.RealityLab && this.gameState !== GameState.Garage) {
+      this.rain.mesh.visible = preset === 'rain';
     }
   }
 
@@ -856,6 +870,40 @@ export class GameEngine {
     if (this.mode === GameMode.RealityLab) {
       this.applyLabSkyColors(preset);
     }
+    this.emitSnapshot(true);
+  }
+
+  public labStartInspection(targetId: string): void {
+    this.realityLab?.startInspection(targetId);
+    this.emitSnapshot(true);
+  }
+
+  public labStopInspection(): void {
+    this.realityLab?.stopInspection();
+    this.emitSnapshot(true);
+  }
+
+  public labSetInspectionPose(pose: 'idle' | 'walk' | 'run'): void {
+    this.realityLab?.setInspectionPose(pose);
+    this.emitSnapshot(true);
+  }
+
+  public labTriggerTransformShowcase(): void {
+    if (!this.realityLab) return;
+    this.audio.unlock();
+    this.audio.playTransformSweep();
+    this.realityLab.triggerTransformShowcase(this.vehicle);
+    this.emitSnapshot(true);
+  }
+
+  public labStopTransformShowcase(): void {
+    this.realityLab?.stopTransformShowcase();
+    this.emitSnapshot(true);
+  }
+
+  public labJumpToStation(stationId: TrackJumpStation['id']): void {
+    if (!this.realityLab) return;
+    this.realityLab.jumpToStation(stationId, this.vehicle);
     this.emitSnapshot(true);
   }
 
@@ -1277,6 +1325,11 @@ export class GameEngine {
           const keyReloadTurret =
             lab.activeVehicleId === 'warhawk' && this.input.isKeyDown('KeyR');
 
+          lab.setRawControlDebug(
+            this.input.getAnalogSteerRaw(),
+            this.input.getAnalogPedalRaw(),
+            this.input.getAnalogLeanRaw(),
+          );
           lab.stepSimulation(
             FIXED_DT,
             {
@@ -1465,6 +1518,15 @@ export class GameEngine {
       this.garageStage.updateCamera(this.camera, dt);
     } else if (this.mode === GameMode.RealityLab && this.realityLab && this.gameState !== GameState.Title) {
       this.realityLab.updateCamera(this.camera, dt, this.renderVehicle, this.settings.cameraDistance);
+      if (this.rain && this.rain.mesh.visible) {
+        const labSpd =
+          this.realityLab.activeVehicleId === 'warhawk'
+            ? this.realityLab.warhawk.speedAbs
+            : this.realityLab.activeVehicleId === 'bike-cam'
+              ? this.realityLab.fleet.camBike.speedAbs
+              : this.renderVehicle.speedAbs;
+        this.rain.update(this.camera.position, dt, labSpd);
+      }
     } else {
       if (this.moonLight && this.moonLight.visible && this.moonLight.castShadow) {
         this.moonLight.position
@@ -1500,7 +1562,13 @@ export class GameEngine {
       }
     }
 
-    if (this.pipeline && this.environment.group.visible && !this.isSoftwareGl) {
+    const useLabComposer =
+      this.mode === GameMode.RealityLab &&
+      this.realityLab !== null &&
+      (this.realityLab.lightingPreset === 'night' ||
+        this.realityLab.lightingPreset === 'rain' ||
+        this.realityLab.lightingPreset === 'sunset');
+    if (this.pipeline && (this.environment.group.visible || useLabComposer) && !this.isSoftwareGl) {
       this.pipeline.render(this.scene, this.camera, this.elapsedTime);
     } else {
       this.renderer.render(this.scene, this.camera);

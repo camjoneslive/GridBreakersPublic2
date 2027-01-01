@@ -15,6 +15,7 @@ import {
 import { ReplayCameraAngle } from '../game/realityLab/experimentCore';
 import { RealityLabSnapshot } from '../game/realityLab/realityLabWorld';
 import { LabLightingPreset, LabVehicleTuning } from '../game/realityLab/warhawkCore';
+import { getVehicleCatalog, TRACK_JUMP_STATIONS, TrackJumpStation } from '../game/realityLab/testTrackCore';
 import { EngineInduction } from '../game/vehicleConfig';
 import { GameSettings } from '../game/types';
 
@@ -54,6 +55,12 @@ interface RealityLabHudProps {
   onSetAim: (active: boolean) => void;
   onSetFire: (active: boolean) => void;
   onReload: () => void;
+  onStartInspection?: (targetId: string) => void;
+  onStopInspection?: () => void;
+  onSetInspectionPose?: (pose: 'idle' | 'walk' | 'run') => void;
+  onTriggerTransformShowcase?: () => void;
+  onStopTransformShowcase?: () => void;
+  onJumpToStation?: (stationId: TrackJumpStation['id']) => void;
   touchSettings: Pick<
     GameSettings,
     | 'touchButtonOpacity'
@@ -206,9 +213,16 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
   onSetAim,
   onSetFire,
   onReload,
+  onStartInspection,
+  onStopInspection,
+  onSetInspectionPose,
+  onTriggerTransformShowcase,
+  onStopTransformShowcase,
+  onJumpToStation,
   touchSettings,
 }) => {
   const [labDrawerOpen, setLabDrawerOpen] = useState(false);
+  const vehicleCatalog = React.useMemo(() => getVehicleCatalog(), []);
   const joystickRef = useRef<HTMLDivElement | null>(null);
   const joystickPuckRef = useRef<HTMLDivElement | null>(null);
   const joystickPointerRef = useRef<number | null>(null);
@@ -528,9 +542,104 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
                   ))}
                 </div>
               )}
+              <div className="border-t border-white/10 pt-1 space-y-0.5">
+                <div className="text-[9px] uppercase text-emerald-300">Controls / Bike</div>
+                <div className="grid grid-cols-2 gap-x-2 text-[9px] text-slate-200">
+                  <div>RawStr: {snap.track.controls.rawSteer}</div>
+                  <div>RawPed: {snap.track.controls.rawPedal}</div>
+                  <div>Thr: {Math.round(snap.track.controls.throttle * 100)}%</div>
+                  <div>Brk: {Math.round(snap.track.controls.brake * 100)}%</div>
+                  <div>Fork: {snap.track.controls.bikeForkDeg}°</div>
+                  <div>Yaw/s: {snap.track.controls.bikeYawRateDegS}°</div>
+                </div>
+              </div>
               {snap.metrics.stabilityWarning && (
                 <div className="text-amber-300 font-semibold">⚠ High load / dmg</div>
               )}
+            </div>
+          )}
+
+          {/* Compact Ultimate Test Track Route Map + Segment / Lap Counter */}
+          {!snap.showDiagnostics && !snap.showTelemetry && !snap.track.inspectionActive && !snap.track.transformShowcaseActive && (
+            <div
+              className="hidden sm:flex items-center gap-2 rounded-lg border border-white/15 bg-[#080e14]/82 px-2 py-1.5"
+              data-testid="lab-route-map"
+            >
+              <svg width="76" height="58" viewBox="0 0 100 76" className="shrink-0">
+                <polyline
+                  points={snap.track.waypoints.map((w) => `${(w.mx * 100).toFixed(1)},${(w.my * 76).toFixed(1)}`).join(' ')}
+                  fill="none"
+                  stroke="rgba(148,163,184,0.38)"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+                {snap.track.waypoints.map((w) => (
+                  <circle
+                    key={w.id}
+                    cx={w.mx * 100}
+                    cy={w.my * 76}
+                    r={w.id === snap.track.activeSegmentId ? 4.4 : 2.7}
+                    fill={w.visited ? w.color : 'rgba(226,232,240,0.45)'}
+                  />
+                ))}
+                <circle
+                  cx={snap.track.playerMapX * 100}
+                  cy={snap.track.playerMapY * 76}
+                  r="4.2"
+                  fill="#ffffff"
+                  stroke="#0ea5e9"
+                  strokeWidth="2"
+                />
+              </svg>
+              <div className="flex flex-col text-[10px] font-mono-num leading-tight min-w-[106px]">
+                <span className="text-[9px] font-semibold uppercase tracking-wider text-sky-300 truncate max-w-[116px]">
+                  {snap.track.activeSegmentLabel}
+                </span>
+                <span className="text-white font-bold">
+                  LAP {snap.track.currentLap} · {snap.track.lapTimerSec.toFixed(1)}s
+                </span>
+                <span className="text-slate-400 text-[9px]">
+                  {snap.track.bestLapSec !== null ? `BEST ${snap.track.bestLapSec.toFixed(1)}s` : 'HQ CIRCUIT'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Active HQ Inspection / Transformation Showcase Exit Banner */}
+          {(snap.track.inspectionActive || snap.track.transformShowcaseActive) && (
+            <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-violet-400/55 bg-[#120d21]/92 px-2.5 py-1.5 text-[10px]">
+              <span className="font-semibold text-violet-200 uppercase tracking-wider">
+                {snap.track.transformShowcaseActive
+                  ? `VX-01 Morph ${snap.track.transformShowcasePct}%`
+                  : `Inspecting: ${snap.track.inspectionLabel}`}
+              </span>
+              {snap.track.inspectionActive && onSetInspectionPose && (
+                <div className="flex gap-1">
+                  {(['idle', 'walk', 'run'] as const).map((pose) => (
+                    <button
+                      key={pose}
+                      type="button"
+                      onClick={() => onSetInspectionPose(pose)}
+                      className={`px-1.5 py-0.5 rounded uppercase text-[9px] font-bold cursor-pointer ${
+                        snap.track.inspectionPose === pose ? 'bg-violet-500 text-white' : 'bg-white/10 text-slate-300'
+                      }`}
+                    >
+                      {pose}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button
+                type="button"
+                data-testid="lab-exit-showcase"
+                onClick={() => {
+                  onStopInspection?.();
+                  onStopTransformShowcase?.();
+                }}
+                className="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-white font-bold cursor-pointer"
+              >
+                Exit
+              </button>
             </div>
           )}
         </div>
@@ -729,8 +838,8 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
                   {snap.showTelemetry ? 'TELEM ON' : 'TELEM OFF'}
                 </button>
               </div>
-              <div className="grid grid-cols-4 gap-1">
-                {(['daylight', 'overcast', 'sunset', 'night'] as LabLightingPreset[]).map((p) => (
+              <div className="grid grid-cols-5 gap-1">
+                {(['daylight', 'overcast', 'sunset', 'night', 'rain'] as LabLightingPreset[]).map((p) => (
                   <button
                     key={p}
                     type="button"
@@ -742,11 +851,77 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
                         : 'bg-white/8 text-slate-300 hover:text-white'
                     }`}
                   >
-                    {p === 'daylight' ? 'Day' : p === 'overcast' ? 'Cloud' : p === 'sunset' ? 'Dusk' : 'Night'}
+                    {p === 'daylight' ? 'Day' : p === 'overcast' ? 'Cloud' : p === 'sunset' ? 'Dusk' : p === 'night' ? 'Night' : 'Rain'}
                   </button>
                 ))}
               </div>
             </div>
+
+            {/* Ultimate Test Track Quick-Jump & Slow-Mo Transformation Showcase */}
+            <div className="pt-1.5 border-t border-white/10 space-y-1">
+              <div className="text-[9px] font-semibold uppercase tracking-widest text-violet-300">
+                Test Track &amp; Showcase
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {TRACK_JUMP_STATIONS.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    data-testid={`lab-jump-${st.id}`}
+                    onClick={() => onJumpToStation?.(st.id)}
+                    className="px-1 py-1 rounded bg-white/8 hover:bg-white/20 text-slate-200 text-[9px] font-semibold cursor-pointer truncate"
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                data-testid="lab-transform-showcase"
+                onClick={() => onTriggerTransformShowcase?.()}
+                className="w-full py-1.5 rounded bg-violet-600/35 hover:bg-violet-600/55 border border-violet-400/45 text-violet-100 text-[10px] font-bold uppercase tracking-wider cursor-pointer"
+              >
+                VX-01 Slow-Mo Morph
+              </button>
+            </div>
+
+            {/* HQ Showroom Vehicle & Character Orbit Inspection */}
+            {onStartInspection && (
+              <div className="pt-1.5 border-t border-white/10 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] font-semibold uppercase tracking-widest text-amber-300">
+                    HQ Inspect
+                  </span>
+                  {snap.track.inspectionActive && (
+                    <button
+                      type="button"
+                      onClick={() => onStopInspection?.()}
+                      className="text-[9px] text-slate-300 hover:text-white underline cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {vehicleCatalog.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      data-testid={`lab-inspect-${v.id}`}
+                      onClick={() => onStartInspection(v.id)}
+                      className={`px-1.5 py-1 rounded text-left text-[9px] cursor-pointer ${
+                        snap.track.inspectionTarget === v.id
+                          ? 'bg-amber-600/45 border border-amber-300/60 text-white'
+                          : 'bg-white/8 hover:bg-white/16 text-slate-200'
+                      }`}
+                    >
+                      <div className="font-bold truncate">{v.label}</div>
+                      <div className="text-[8px] text-slate-400">{v.topSpeedKmh} km/h · {v.gears}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Live Vehicle Tuning Sliders */}
