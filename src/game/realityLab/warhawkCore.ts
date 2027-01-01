@@ -1,5 +1,9 @@
 import { EngineInduction, INDUCTION_SPECS, stepInductionBoost } from '../vehicleConfig';
-import { clampToFacilityBounds, LabSurfaceId, sampleFacilityTerrain } from './environmentCore';
+import {
+  clampToConnectedWorldBounds as clampToFacilityBounds,
+  sampleConnectedWorldTerrain as sampleFacilityTerrain,
+} from './connectedWorldCore';
+import { LabSurfaceId } from './environmentCore';
 
 export type VehicleCameraMode = 'chase' | 'hood' | 'cockpit' | 'gunner';
 export type LabLightingPreset = 'daylight' | 'overcast' | 'sunset' | 'night';
@@ -23,10 +27,9 @@ export const DEFAULT_LAB_TUNING: LabVehicleTuning = {
 };
 
 export function getAllowedCameraModes(
-  kind: 'car' | 'dirtbike' | 'warhawk',
+  kind: 'car' | 'dirtbike' | 'warhawk' | 'suv',
   inGunnerSeat = false,
 ): VehicleCameraMode[] {
-  if (kind === 'dirtbike') return ['chase', 'cockpit'];
   if (kind === 'warhawk') {
     return inGunnerSeat ? ['gunner', 'chase', 'hood', 'cockpit'] : ['chase', 'hood', 'cockpit', 'gunner'];
   }
@@ -35,7 +38,7 @@ export function getAllowedCameraModes(
 
 export function cycleVehicleCameraMode(
   current: VehicleCameraMode,
-  kind: 'car' | 'dirtbike' | 'warhawk',
+  kind: 'car' | 'dirtbike' | 'warhawk' | 'suv',
   inGunnerSeat = false,
 ): VehicleCameraMode {
   const modes = getAllowedCameraModes(kind, inGunnerSeat);
@@ -145,6 +148,8 @@ export interface WarhawkState {
   turretPitch: number;        // -0.22 (down) .. +0.58 (up)
   turretRecoil: number;       // 0..1 kickback
   turretBarrelSpin: number;   // rad
+  turretSpinUp: number;       // 0..1 rotary motor spin-up speed
+  turretBarrelHeat: number;   // 0..1 glowing barrel heat
   turretAmmo: number;
   turretReloadTimer: number;
   turretFireCooldown: number;
@@ -211,6 +216,8 @@ export function createWarhawkState(
     turretPitch: 0.04,
     turretRecoil: 0,
     turretBarrelSpin: 0,
+    turretSpinUp: 0,
+    turretBarrelHeat: 0,
     turretAmmo: WARHAWK_TURRET_CAPACITY,
     turretReloadTimer: 0,
     turretFireCooldown: 0,
@@ -276,6 +283,8 @@ export function resetWarhawkState(
   state.turretYaw = 0;
   state.turretPitch = 0.04;
   state.turretRecoil = 0;
+  state.turretSpinUp = 0;
+  state.turretBarrelHeat = 0;
   state.turretAmmo = WARHAWK_TURRET_CAPACITY;
   state.turretReloadTimer = 0;
   state.turretFireCooldown = 0;
@@ -453,20 +462,28 @@ export function stepWarhawkTurret(
 
   let fired = false;
   if (firing) {
-    state.turretBarrelSpin += safeDt * 34;
+    state.turretSpinUp = Math.min(1, state.turretSpinUp + safeDt * 4.8);
+    state.turretBarrelSpin += safeDt * (8 + state.turretSpinUp * 34);
     if (state.turretAmmo <= 0) {
       state.turretReloadTimer = WARHAWK_RELOAD_TIME;
-    } else if (state.turretFireCooldown <= 0) {
+    } else if (state.turretSpinUp > 0.24 && state.turretFireCooldown <= 0) {
       state.turretAmmo -= 1;
       state.turretFireCooldown = WARHAWK_FIRE_INTERVAL;
       state.turretRecoil = 1.0;
+      state.turretBarrelHeat = Math.min(1, state.turretBarrelHeat + 0.055);
       state.muzzleFlashTimer = 0.05;
+      // Subtle mechanical recoil impulse pushed into the turret mount & chassis roll/pitch
+      const cosT = Math.cos(state.turretYaw);
+      const sinT = Math.sin(state.turretYaw);
+      state.pitchVel -= cosT * 0.14;
+      state.rollVel += sinT * 0.16;
       fired = true;
     }
   } else {
-    // Gentle spin-down coast
-    state.turretBarrelSpin += safeDt * Math.max(0, state.turretRecoil * 12);
+    state.turretSpinUp = Math.max(0, state.turretSpinUp - safeDt * 2.1);
+    state.turretBarrelSpin += safeDt * state.turretSpinUp * 24;
   }
+  state.turretBarrelHeat = Math.max(0, state.turretBarrelHeat - safeDt * (firing ? 0.02 : 0.18));
 
   updateWarhawkMuzzleWorld(state);
   return fired;

@@ -1,0 +1,472 @@
+GRIDBREAKER — MASTER WORLD + VEHICLE + COMPANION UPGRADE
+Implementation brief for Google AI Studio
+Repository: https://github.com/camjoneslive/GridBreakersPublic2
+
+MISSION
+Transform the existing GRIDBREAKER project into the foundation of one large, connected, visually distinctive open-world sandbox. Integrate and upgrade the existing vehicle, physics, audio, camera, NPC and environment systems without throwing away working features.
+
+This is an implementation task, not a greenfield rewrite. Inspect the repository and current architecture first. Preserve existing functionality, identify reusable systems, and make incremental, testable changes. Do not replace working systems just to make the architecture look cleaner. Do not create disconnected demo scenes that merely resemble a connected world.
+
+CORE DESIGN PHILOSOPHY
+BUILD → CONNECT → TEST → PERFECT → EXPAND
+
+The immediate goal is a fun, impressive, free-roam sandbox and testing world. The campaign (GROUND ZERO) comes later, after the connected world and shared systems are stable, beautiful, alive and performant.
+
+The player should be able to freely explore, drive, ride, race, stunt, experiment, crash vehicles, test weapons and interact with NPCs without needing campaign missions.
+
+NON-NEGOTIABLE REQUIREMENTS
+1. One continuous, connected world wherever technically practical. Avoid separate demo experiences, arbitrary teleportation and unnecessary loading screens.
+2. Shared systems across all regions: vehicle dynamics, materials, collision, audio, cameras, world time, weather/lighting, NPCs and activities.
+3. Distinct regional visual identities. Do not make the world feel like repeated generic scenery.
+4. Preserve the impressive existing WARHAWK implementation and its successful physics, suspension, camera and audio work.
+5. Upgrade the dirt bikes substantially; they must feel like powerful, high-performance motorcycles.
+6. Add the persistent AI bodyguard companion and a dedicated companion vehicle.
+7. All vehicles must support hood, cockpit and third-person chase cameras.
+8. Prioritize stable frame pacing and mobile performance. The main test device is an Android Moto G Play (2024), so do not assume desktop-level resources.
+9. Do not claim runtime success based only on code compilation. Report exactly what was tested and what still requires in-preview testing.
+
+PHASE 1 — REPOSITORY AUDIT AND ARCHITECTURE PLAN
+Before editing:
+- Inspect the current project structure, scene/world setup, rendering pipeline, vehicle implementations, physics, input handling, audio, NPC logic, camera systems, asset pipeline and tests.
+- Identify the current demos/regions and determine what can be reused.
+- Inspect existing vehicle roster and spawn/selection systems. Current known fleet includes two cars, two dirt bikes and the GRIDBREAKER WARHAWK. Verify actual current code rather than assuming.
+- Identify duplicate systems and propose a low-risk path to shared architecture.
+- Find current bottlenecks, unstable systems and mobile-specific risks.
+- Preserve existing working controls and features unless deliberately replaced with an improved compatible implementation.
+- Do not perform a destructive rewrite. Implement in coherent stages and keep the project runnable after each stage.
+
+PHASE 2 — THE CONNECTED GRIDBREAKER WORLD
+
+WORLD CONCEPT
+Create one enormous continuous landmass with a major modern city, surrounding wilderness, mountains, coastline, industrial zones and purpose-built activity facilities. The world should have believable geography and natural transitions between regions.
+
+Create or integrate these five major regions:
+
+A. VELOCITY DISTRICT — THE CITY
+- A substantial modern city with a recognizable skyline and varied neighborhoods.
+- Downtown, residential, commercial and industrial districts.
+- Highways, overpasses, tunnels, bridges, intersections and back roads.
+- Parking garages, lots, service roads and long straight test/race routes.
+- Traffic, parked vehicles, pedestrians and ambient city activity where performance permits.
+- Multiple road types and surface materials.
+- Racing routes, time trials and free-roam driving opportunities.
+
+B. REALITY LAB — THE TESTING GROUNDS
+- A large industrial vehicle and physics testing complex.
+- Crash-test lanes and multiple impact structures.
+- Different wall materials and strengths: concrete, steel, wood and other supported materials.
+- Water tanks, pools, rivers or controlled water test areas.
+- Gravel, sand, mud, rocks, uneven terrain, slopes and obstacle courses.
+- NPC collision and ragdoll test spaces.
+- Weapon and vehicle experiment areas.
+- Garages, observation areas, control rooms and equipment.
+- All tests must use the same underlying world physics and materials as the rest of the map.
+
+C. STUNT ZONE — THE EXTREME PARK
+- Huge engineered stunt structures with convincing scale.
+- Giant loops, corkscrews, spirals, banked tracks and elevated routes.
+- Large ramps, jumps, landing zones and multi-level driving structures.
+- Motorcycle-specific stunt routes and areas.
+- Optional stunt challenges and time/score activities.
+- Bright, visually distinctive engineered structures, but maintain believable construction and collision.
+
+D. THE OUTLANDS — WILDERNESS AND WASTELAND
+- Mountains, valleys, forests, rocky terrain, desert/canyon areas and coastline where appropriate.
+- Rivers, lakes, bridges, trails, dirt roads and off-road routes.
+- Abandoned facilities, ruins, settlements and hidden exploration locations.
+- Terrain suited to dirt bikes and the WARHAWK.
+- Natural elevation changes and believable transitions between biomes.
+- Vegetation and rocks distributed according to terrain, not randomly scattered decoration.
+
+E. GRIDBREAKER HEADQUARTERS
+- A memorable central base and landmark.
+- Large vehicle garage/showroom and vehicle collection area.
+- Vehicle selection and customization areas where existing systems support them.
+- Testing control room, activity boards and event access.
+- NPC gathering/interactions and a place for the player and companion to regroup.
+- Clear road connections to the other regions.
+
+WORLD CONNECTIVITY
+- Build natural roads, highways, trails, bridges, tunnels and access routes between all regions.
+- The player should be able to drive from the city into the wilderness, reach the Reality Lab, visit the Stunt Zone and return to headquarters without changing to an unrelated demo.
+- Do not simply place five isolated maps next to one another. Establish coherent geography, road networks, landmarks and sightlines.
+- Use world/region streaming if needed. Keep the player in one continuous world while loading and unloading distant content intelligently.
+- Avoid unnecessary loading screens. If a technical boundary is unavoidable, hide it naturally and explain the limitation.
+- Keep world coordinates, scale and region boundaries consistent.
+- Make the world expandable without requiring a full redesign.
+
+PHASE 3 — VISUAL QUALITY AND ENVIRONMENTAL IDENTITY
+
+VISUAL TARGET
+Aim for a polished, cinematic open-world driving game aesthetic while respecting real-time mobile rendering limits. The environment should look intentionally art-directed and materially believable, not like a flat prototype or a repeated asset kit.
+
+Shared visual systems:
+- Physically based materials with sensible roughness, metallic and reflectance values.
+- Distinct asphalt, concrete, gravel, sand, mud, dirt, rock, vegetation, glass, painted metal and weathered metal materials.
+- Detailed road markings, curbs, signs, barriers, guardrails, drains and roadside details.
+- Believable terrain elevation, slopes, cliffs, banks and natural transitions.
+- Varied architecture, building silhouettes, facades and rooflines.
+- Region-appropriate vegetation and environmental props.
+- Consistent sun/sky lighting, shadows and ambient occlusion where affordable.
+- Reflections appropriate to surface type and device capability.
+- Atmospheric perspective, fog and distant silhouettes.
+- Better sky, clouds, sun and horizon presentation.
+- Day/night cycle and consistent world clock, without flicker or strobing.
+- Optional weather such as rain or fog if it can be implemented without destabilizing performance.
+- Water surfaces and shoreline treatment that look convincing and interact with the existing physics/material system where supported.
+- Dust, tire smoke, debris, rain splash and environmental particles tied to actual events.
+
+REGIONAL ART DIRECTION
+- City: glass, concrete, asphalt, varied architecture, traffic infrastructure, street lighting and urban detail.
+- Reality Lab: industrial steel, reinforced concrete, machinery, test equipment, safety barriers and purposeful facility lighting.
+- Stunt Zone: bold engineered structures, colorful track surfaces, large-scale ramps and readable stunt geometry.
+- Outlands: natural rock formations, vegetation, dirt, sand, water, atmospheric depth and varied terrain.
+- Headquarters: premium automotive facility, polished surfaces, dramatic but readable lighting and strong GRIDBREAKER identity.
+
+Avoid:
+- Repeated identical buildings or trees in obvious patterns.
+- Empty flat terrain with decorative objects scattered randomly.
+- Excessive bloom, glare, fog or post-processing that hides gameplay.
+- Flickering shadows, strobing day/night transitions or unstable exposure.
+- Visual effects that overwhelm mobile performance.
+
+PHASE 4 — SHARED GRIDBREAKER VEHICLE DYNAMICS CORE
+
+Create or consolidate a shared vehicle dynamics foundation while retaining vehicle-specific controllers and configurations. Do not force every vehicle to handle identically.
+
+Shared capabilities should include:
+- Ground/contact detection and terrain sampling.
+- Suspension calculation utilities, damping and compression/rebound behavior.
+- Tire grip, friction, slip and surface-dependent handling.
+- Chassis weight, balance, body roll and pitch.
+- Steering and input smoothing.
+- Collision, impact response, damage and recovery.
+- Terrain interaction and landing response.
+- Vehicle telemetry.
+- Simulation-driven audio parameters.
+- Camera response to suspension, acceleration and braking.
+
+Use vehicle-specific configurations for:
+- Mass, dimensions and center of mass.
+- Wheel count and geometry.
+- Suspension travel, stiffness, damping and ride height.
+- Tire properties and surface grip.
+- Steering geometry and response.
+- Engine, transmission, drivetrain and gear ratios.
+- Braking, traction and stability behavior.
+
+Vehicle-specific physics:
+- Cars: four-wheel contact, road stability, steering geometry and suspension.
+- Dirt bikes: two-wheel dynamics, front fork, rear swingarm, rider lean and weight transfer.
+- WARHAWK: heavy off-road chassis, long-travel suspension, high clearance and rough-terrain capability.
+
+Migration must be incremental. Keep the existing WARHAWK physics as a reference implementation and avoid regressions in cars or motorcycles.
+
+PHASE 5 — MAJOR DIRT BIKE OVERHAUL
+
+The current dirt bike audio/behavior feels too much like a single-gear whining engine. Replace that impression with a powerful, multi-gear, responsive motorcycle experience.
+
+ENGINE AND TRANSMISSION
+- Add a believable multi-gear transmission with more gears than the current implementation.
+- Use sensible gear ratios, RPM ranges and shift behavior.
+- Strongly improve horsepower, torque, acceleration and top speed.
+- Make acceleration feel powerful but controllable.
+- Implement realistic RPM progression and audible RPM drops/rises during shifts.
+- Include clutch behavior or a convincing simulated equivalent.
+- Include engine braking and throttle-off response.
+- Support manual shifting if feasible, with a clear mobile-friendly control option. Preserve automatic operation as an accessible default if appropriate.
+- Avoid arbitrary speed boosts that bypass the physics model.
+
+MOTORCYCLE SUSPENSION AND PHYSICS
+- Dedicated front fork and rear swingarm suspension.
+- Visible compression and rebound synchronized with physics.
+- Appropriate damping and suspension travel.
+- Front and rear wheel contact tracking.
+- Chassis pitch, roll and weight transfer.
+- Rider body positioning synchronized with bike motion.
+- Realistic response to asphalt, dirt, gravel, sand, mud and rocks.
+- Stable high-speed behavior.
+- Convincing airborne control and landing recovery.
+- Controlled wheelies or front-wheel lift only if supported by the physics model.
+- Avoid floating, snapping, excessive bouncing or unrealistic single-animation reactions.
+
+MOTORCYCLE AUDIO
+- Replace the monotonous single-gear whine with layered engine audio driven by RPM, throttle and gear.
+- Distinct idle, low, mid and high RPM character.
+- Gear-change transients and RPM changes.
+- Exhaust note, deceleration and throttle-release response.
+- Engine braking sound behavior.
+- Tire/surface sounds for asphalt, dirt, gravel and mud.
+- Suspension, impact and landing sounds.
+- Camera-dependent audio filtering and spatial behavior.
+- Do not simply loop one tone or pitch-shift a single sound if a more convincing layered procedural/sample approach is available.
+- Ensure audio reflects the actual simulated engine state.
+
+MOTORCYCLE VISUALS
+- Improve bike model/material quality and mechanical detail.
+- Improve tires, chain, sprockets, forks, swingarm, brakes, exhaust and engine presentation.
+- Make suspension movement visible.
+- Improve rider posture, lean, weight transfer and animation.
+- Add convincing dirt/dust effects and tire interaction.
+- Keep effects and geometry optimized for mobile.
+
+PHASE 6 — MOBILE MOTORCYCLE CONTROLS
+
+Implement the requested thumb layout with responsive, progressive controls.
+
+RIGHT THUMB:
+- Move/press upward for progressive throttle.
+- Greater upward input produces more throttle.
+- Move/press downward for progressive braking.
+- Greater downward input produces more braking pressure.
+- Smoothly interpolate input; avoid abrupt on/off behavior.
+- Ensure throttle and brake cannot produce contradictory unintended behavior.
+
+LEFT THUMB:
+- Horizontal left/right input steers the motorcycle and coordinates motorcycle lean.
+- The bike should lean naturally into turns, with speed-sensitive lean limits and return behavior.
+- Vertical up/down input controls rider body position/weight transfer: forward and backward.
+- Coordinate rider movement with suspension, acceleration, braking and airborne state.
+- Do not confuse horizontal steering/lean with independent vertical rider balance.
+
+CONTROL QUALITY
+- GTA-inspired intuitive mobile feel: responsive, smooth, predictable and easy to understand.
+- Large, comfortable touch zones that do not obscure the vehicle.
+- Input smoothing, sensible dead zones and return-to-center behavior.
+- Avoid jitter and abrupt changes.
+- Ensure the controls work in hood/cockpit/chase camera modes.
+- Do not make the bike uncontrollably sensitive at high speed.
+- Keep the control layout consistent with the car's established mobile control philosophy where practical.
+- If the current input system cannot support a true continuous virtual stick, implement the closest robust progressive touch solution and explain it.
+
+PHASE 7 — UNIVERSAL VEHICLE CAMERA SYSTEM
+
+Every vehicle must have three high-quality camera modes:
+1. HOOD CAMERA — front/hood-mounted view appropriate to that vehicle.
+2. COCKPIT CAMERA — immersive first-person driver/rider view with suitable interior, handlebars, dash and rider positioning.
+3. CHASE CAMERA — smooth third-person following view.
+
+Apply to:
+- Both cars.
+- Both dirt bikes.
+- GRIDBREAKER WARHAWK.
+- The new bodyguard companion vehicle.
+- Future vehicles through reusable camera configuration.
+
+Camera requirements:
+- Use the existing WARHAWK camera quality as a benchmark.
+- Vehicle-specific camera offsets, field of view and damping.
+- Smooth transitions between camera modes.
+- Stable camera tracking without jitter.
+- Suspension-aware movement and believable acceleration/braking response.
+- Prevent clipping through the vehicle, rider, terrain and nearby geometry.
+- Avoid excessive camera shake.
+- Speed-sensitive effects only when they improve the experience.
+- Motorcycle cockpit camera must be designed for a motorcycle, not copied from a car.
+- WARHAWK gunner view must remain supported and must not break the standard camera modes.
+- Maintain consistent camera controls and switching across the fleet.
+
+PHASE 8 — WARHAWK GATLING TURRET UPGRADE
+
+Preserve the current WARHAWK vehicle, turret integration and existing firing/material-impact functionality. Improve its mechanical realism.
+
+AUDIO
+- Distinct rotary motor spin-up before firing.
+- Heavy, rapid Gatling-style firing sound.
+- RPM/pitch behavior linked to barrel rotation and firing state.
+- Natural spin-down when firing stops.
+- Mechanical handling and rotation sounds.
+- Spent brass ejection and shell casing impacts.
+- Spatial audio and camera-dependent filtering.
+- Avoid a generic repeated machine-gun loop if a layered, more mechanical result can be produced.
+
+VISUALS AND PHYSICS
+- Visible rotating barrel assembly.
+- Muzzle flash synchronized with firing.
+- Recoil impulse applied to the turret/mount and communicated to the vehicle.
+- Recoil should feel mechanical and controlled, not like random whole-vehicle shaking.
+- Turret movement and recoil animation should be synchronized.
+- Visible spent brass casings ejected from an appropriate location.
+- Casings should fall, bounce and scatter convincingly, using pooling or short lifetimes to control cost.
+- Smoke/heat effects around the barrel where appropriate.
+- Material-specific impact effects should continue to use the existing impact system.
+- Ensure ammunition, reload and firing state remain consistent with gameplay logic.
+- Optimize particles and casings for mobile.
+
+PHASE 9 — NEW PERSISTENT AI BODYGUARD COMPANION
+
+Add one new dedicated AI companion who acts as the player's bodyguard and travels in their own vehicle. Inspect the current NPC/vehicle spawn architecture and add the character without breaking existing NPC roles or vehicle behavior.
+
+SPAWN AND VEHICLE
+- Provide a dedicated companion vehicle and ensure the vehicle spawn system has sufficient capacity.
+- Avoid spawning duplicates every time a scene reloads or the player changes vehicles.
+- Keep companion and vehicle identity persistent during the current world session.
+- Use an existing suitable vehicle if possible, or add a compatible vehicle configuration.
+- Ensure the companion vehicle can use the shared dynamics and universal camera architecture.
+
+VEHICLE FOLLOW BEHAVIOR
+- Follow the player's current vehicle with a sensible distance and offset.
+- Navigate roads and terrain rather than blindly steering toward the player.
+- Maintain safe spacing and avoid ramming the player's vehicle.
+- Slow down, stop and resume naturally.
+- Handle turns, intersections, obstacles and traffic.
+- Catch up intelligently if separated.
+- Recover from getting stuck or falling behind without obvious teleporting.
+- Avoid unstable pursuit behavior or high-speed collisions.
+- Respect world-region transitions and streamed areas.
+
+PLAYER EXITS VEHICLE
+- Detect when the player exits their vehicle.
+- Companion safely stops and parks.
+- Companion exits their own vehicle using a believable transition if character animation/interaction systems support it.
+- Companion approaches and follows the player on foot.
+- Maintains a protective but non-intrusive distance.
+- Avoids blocking the player or standing directly in the camera.
+- If the player re-enters a vehicle, companion returns to their vehicle and resumes following.
+- Do not teleport the companion as the normal solution. Use a graceful recovery only when necessary and make it unobtrusive.
+
+BODYGUARD BEHAVIOR
+- Detect threats to the player.
+- Enter an alert/protective state.
+- Position themselves to help protect the player without constantly obstructing movement.
+- Respond to hostile NPCs using existing combat/weapon systems where supported.
+- Use cover and avoid blindly charging into danger.
+- Return to follow/regroup behavior when threats are gone.
+- Do not attack neutral NPCs without a valid threat reason.
+- Avoid friendly fire and collisions with the player.
+- Use clear state transitions and animation/audio feedback.
+
+Suggested AI states:
+- FollowInVehicle
+- VehicleStopped
+- ExitVehicle
+- FollowOnFoot
+- ThreatDetected
+- TakeCover
+- ProtectPlayer/Combat
+- Regroup
+- ReturnToVehicle
+- Recover/Unstuck
+
+Use existing navigation, animation, combat and perception systems where possible. Do not build a separate incompatible AI framework.
+
+PHASE 10 — SHARED WORLD LIFE AND ACTIVITIES
+
+Make the connected world feel inhabited and useful as a sandbox:
+- Traffic and civilian vehicles where performance allows.
+- Parked vehicles and believable road activity.
+- Pedestrians and ambient NPC behavior in suitable city/industrial areas.
+- NPCs using roads and facilities in appropriate roles.
+- Vehicle gatherings/car meets if feasible.
+- Racing, time trials and stunt activities.
+- Free-roam exploration.
+- Optional test activities in Reality Lab.
+- Off-road routes and discoveries in the Outlands.
+- Environmental activity and ambient sound.
+- Bodyguard companion functioning throughout the connected world.
+
+Do not overpopulate the world with expensive AI. Use distance-based simulation tiers and prioritize nearby gameplay-critical actors.
+
+PHASE 11 — WORLD STREAMING AND MOBILE PERFORMANCE
+
+The world must be ambitious but practical on Android mobile hardware.
+
+Implement or improve:
+- Region/chunk-based world streaming.
+- Load nearby detailed geometry and unload or simplify distant content.
+- Level-of-detail models and distance culling.
+- Instancing for repeated objects, vegetation and scenery.
+- Efficient terrain/material handling.
+- Simplified distant NPC/traffic simulation.
+- Full physics for nearby gameplay-critical entities; cheaper distant simulation.
+- Object pooling for particles, shell casings, tire marks, debris and temporary effects.
+- Efficient collision meshes and physics update rates.
+- Texture/material memory discipline.
+- Avoid excessive draw calls and overdraw.
+- Stable frame pacing and reduced stutter.
+- Safe handling of world transitions and asset loading.
+- Graceful fallback quality levels for weaker devices.
+
+Do not hide performance problems by silently disabling important gameplay systems. If a feature needs a lower-cost mode, make the tradeoff explicit and configurable.
+
+PHASE 12 — TESTING AND REGRESSION PROTECTION
+
+Create/update automated tests for systems that can be tested without the live renderer:
+- Vehicle dynamics configuration and core calculations.
+- Dirt bike gear/RPM/shift logic.
+- Progressive throttle and brake input mapping.
+- Motorcycle steering/lean/body-position input mapping.
+- Suspension response and terrain profiles.
+- Camera configuration availability for every vehicle type.
+- WARHAWK turret firing/recoil/ammunition/ejection state.
+- Bodyguard AI state transitions.
+- Companion vehicle follow and exit/re-entry logic.
+- World-region connectivity metadata and streaming boundaries.
+- Spawn uniqueness and companion persistence.
+- Performance/pooling limits where testable.
+
+Run the available test suite, type checks and production build. Fix regressions caused by the changes.
+
+RUNTIME TEST CHECKLIST
+Explicitly test in the running preview:
+- Drive every car and verify existing handling remains functional.
+- Ride each dirt bike and verify gears, acceleration, speed, suspension, braking and controls.
+- Test the dirt bike on asphalt, dirt, gravel, rocks, slopes, jumps and landings.
+- Verify motorcycle engine audio changes with RPM, throttle and gear.
+- Switch hood/cockpit/chase cameras on every vehicle.
+- Verify WARHAWK turret spin-up, firing, recoil, brass ejection and impact behavior.
+- Drive with the bodyguard following.
+- Exit the player's vehicle and verify companion parks, exits and follows on foot.
+- Re-enter and verify companion returns to their vehicle and follows again.
+- Test companion behavior around obstacles and region transitions.
+- Drive continuously between all regions and check for loading issues, missing terrain or coordinate discontinuities.
+- Inspect visual identity, lighting, materials, shadows, water and environmental detail in each region.
+- Test mobile frame pacing, controls, memory and stability on the target Android device.
+
+IMPLEMENTATION STRATEGY
+- Work in small, coherent stages.
+- Keep the application runnable after each stage.
+- Reuse existing systems where possible.
+- Avoid broad rewrites and unnecessary dependencies.
+- Add clear configuration rather than hardcoding per-vehicle exceptions throughout the code.
+- Keep vehicle-specific controllers separate from shared dynamics utilities.
+- Make world regions data-driven where practical.
+- Avoid placeholder implementations presented as finished systems.
+- If a requested feature cannot be completed in this pass, implement the strongest safe foundation and clearly report what remains.
+- Do not sacrifice existing working functionality for visual ambition.
+- Do not silently remove features or tests.
+
+DELIVERY REPORT — REQUIRED
+At completion, provide:
+1. Summary of what was implemented.
+2. Exact files added and changed.
+3. Architecture decisions and systems reused.
+4. Tests run, with actual pass/fail counts.
+5. Build/type-check results.
+6. Runtime checks actually performed.
+7. Known bugs, limitations and unverified behaviors.
+8. Mobile performance observations, including any measured FPS/frame pacing if available.
+9. Clear instructions for testing each vehicle, camera, bodyguard behavior and world region.
+10. Recommended next steps, prioritized by impact and risk.
+
+IMPORTANT HONESTY RULE
+Never report a feature as fully working merely because code was added or a build passed. Distinguish clearly between:
+- Implemented in code.
+- Covered by automated tests.
+- Verified in the live preview.
+- Verified on an actual mobile device.
+
+FINAL EXPERIENCE TARGET
+GRIDBREAKER should become one enormous, continuous, visually rich and lively sandbox world:
+- A modern city to drive through.
+- A wilderness and wasteland to explore.
+- An industrial Reality Lab to test physics and destruction.
+- An extreme stunt park for spectacular driving.
+- A central headquarters and garage.
+- A fleet of vehicles that share high-quality physics, cameras and audio while retaining distinct handling.
+- Powerful, realistic dirt bikes.
+- A convincing WARHAWK with a mechanical Gatling turret.
+- A persistent bodyguard companion who travels with and protects the player.
+- Shared world systems that make all regions feel like one coherent game.
+
+The campaign is not the priority in this phase. Build the world and shared systems first. Make the sandbox itself worth exploring.

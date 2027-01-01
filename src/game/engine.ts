@@ -45,7 +45,10 @@ import {
 } from './realityLab/realityLabWorld';
 import { LabLightingPreset, LabVehicleTuning } from './realityLab/warhawkCore';
 import { ReplayCameraAngle } from './realityLab/experimentCore';
-import { clampToFacilityBounds, sampleFacilityTerrain } from './realityLab/environmentCore';
+import {
+  clampToConnectedWorldBounds as clampToFacilityBounds,
+  sampleConnectedWorldTerrain as sampleFacilityTerrain,
+} from './realityLab/connectedWorldCore';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
 import { TRACK } from './track';
 import {
@@ -896,6 +899,20 @@ export class GameEngine {
     this.emitSnapshot(true);
   }
 
+  public labSetBikeRiderWeight(value: number): void {
+    this.realityLab?.setBikeRiderWeight(value);
+  }
+
+  public labShiftBikeGear(dir: -1 | 1): void {
+    this.realityLab?.shiftBikeGear(dir);
+    this.emitSnapshot(true);
+  }
+
+  public labToggleBikeManualMode(): void {
+    this.realityLab?.toggleBikeManualMode();
+    this.emitSnapshot(true);
+  }
+
   public labResetProps(): void {
     if (!this.realityLab) return;
     this.realityLab.resetProps();
@@ -1291,7 +1308,7 @@ export class GameEngine {
               fireTurret: keyFireTurret,
               reloadTurret: keyReloadTurret,
             },
-            () => this.audio.playTurretShot(),
+            (spinUp?: number) => this.audio.playTurretShot(spinUp ?? 1.0),
             (open) => this.audio.playDoorClunk(open),
           );
         } else {
@@ -1391,29 +1408,29 @@ export class GameEngine {
             active: true,
             profile: 'dirtbike',
             cameraMode: lab.cameraMode,
-            rpm: 1300 + (bk.speedAbs / 31) * 8600,
-            maxRpm: 10200,
-            throttle: inp.throttle,
+            rpm: bk.rpm,
+            maxRpm: bk.maxRpm,
+            throttle: bk.throttleApplied,
             speedAbs: bk.speedAbs,
             lateralSpeed: 0,
-            slipRatio: Math.min(1, Math.abs(bk.leanAngle) * 0.4),
+            slipRatio: bk.slipRatio,
             boostBar: 0,
             induction: 'na',
             surface: bk.surfaceLabel,
             inWater: bk.inWater,
             isAirborne: !bk.grounded,
-            shiftTimer: 0,
-            shiftDir: 0,
-            braking: inp.brake > 0.2,
+            shiftTimer: bk.shiftTimer,
+            shiftDir: bk.shiftDir,
+            braking: bk.braking,
           });
-        } else if (vid === 'car-marcus') {
-          const mc = lab.fleet.marcusCar;
+        } else if (vid === 'car-marcus' || vid === 'car-kane') {
+          const mc = vid === 'car-kane' ? lab.kaneSuv : lab.fleet.marcusCar;
           this.audio.updateLabVehicle({
             active: true,
-            profile: 'car',
+            profile: vid === 'car-kane' ? 'warhawk' : 'car',
             cameraMode: lab.cameraMode,
-            rpm: 980 + (mc.speedAbs / 42) * 6800,
-            maxRpm: 8000,
+            rpm: 920 + (mc.speedAbs / 44) * (vid === 'car-kane' ? 5400 : 6800),
+            maxRpm: vid === 'car-kane' ? 6600 : 8000,
             throttle: inp.throttle,
             speedAbs: mc.speedAbs,
             lateralSpeed: 0,

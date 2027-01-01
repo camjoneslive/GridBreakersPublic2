@@ -707,6 +707,137 @@ const AnalogLeanSlider: React.FC<AnalogLeanSliderProps> = ({ onAnalogLean, opaci
   );
 };
 
+interface BikeVirtualStick2DProps {
+  onAnalogSteer: (pointerId: number, rawValue: number, active: boolean) => void;
+  onAnalogLean: (pointerId: number, rawValue: number, active: boolean) => void;
+  onRiderWeight?: (rawValue: number) => void;
+  opacity: number;
+}
+
+/**
+ * Unified GTA-style Left-Thumb 2D Virtual Stick for Dirt Bikes:
+ * - Horizontal (X): Steering + coordinated motorcycle lean
+ * - Vertical (Y): Rider body weight transfer (UP = tuck forward, DOWN = lean back / wheelie)
+ */
+const BikeVirtualStick2D: React.FC<BikeVirtualStick2DProps> = ({
+  onAnalogSteer,
+  onAnalogLean,
+  onRiderWeight,
+  opacity,
+}) => {
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const puckRef = useRef<HTMLDivElement | null>(null);
+  const readoutRef = useRef<HTMLSpanElement | null>(null);
+  const activePointerRef = useRef<number | null>(null);
+  const originRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const renderStick = useCallback((nx: number, ny: number, active: boolean) => {
+    const pad = padRef.current;
+    const puck = puckRef.current;
+    const readout = readoutRef.current;
+    if (!pad || !puck || !readout) return;
+    pad.dataset.active = active ? 'true' : 'false';
+    const px = nx * 36;
+    const py = -ny * 36;
+    puck.style.transform = `translate3d(calc(-50% + ${px.toFixed(1)}%), calc(-50% + ${py.toFixed(1)}%), 0) scale(${active ? 1.07 : 1})`;
+    if (!active) readout.textContent = 'STEER · WT';
+    else if (Math.abs(ny) > 0.35) readout.textContent = ny > 0 ? 'TUCK FWD' : 'WHEELIE';
+    else readout.textContent = `LEAN ${Math.round(nx * 45)}°`;
+  }, []);
+
+  const resetStick = useCallback(() => {
+    const pid = activePointerRef.current;
+    activePointerRef.current = null;
+    if (pid !== null) {
+      onAnalogSteer(pid, 0, false);
+      onAnalogLean(pid, 0, false);
+    }
+    onRiderWeight?.(0);
+    renderStick(0, 0, false);
+  }, [onAnalogSteer, onAnalogLean, onRiderWeight, renderStick]);
+
+  useEffect(() => {
+    const onVis = () => {
+      if (document.hidden) resetStick();
+    };
+    window.addEventListener('blur', resetStick);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('blur', resetStick);
+      document.removeEventListener('visibilitychange', onVis);
+      resetStick();
+    };
+  }, [resetStick]);
+
+  const computeXY = (clientX: number, clientY: number) => {
+    const radius = 52;
+    const dx = Math.max(-1, Math.min(1, (clientX - originRef.current.x) / radius));
+    // Dragging UP => positive ny (+1 tuck forward), DOWN => negative (-1 lean back / wheelie)
+    const dy = Math.max(-1, Math.min(1, (originRef.current.y - clientY) / radius));
+    return { dx, dy };
+  };
+
+  return (
+    <div
+      ref={padRef}
+      data-testid="bike-virtual-stick"
+      data-active="false"
+      role="application"
+      aria-label="Dirt bike steering and rider weight stick"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return;
+        activePointerRef.current = e.pointerId;
+        originRef.current = { x: e.clientX, y: e.clientY };
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+        renderStick(0, 0, true);
+        onAnalogSteer(e.pointerId, 0, true);
+        onAnalogLean(e.pointerId, 0, true);
+        onRiderWeight?.(0);
+      }}
+      onPointerMove={(e) => {
+        if (activePointerRef.current !== e.pointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const { dx, dy } = computeXY(e.clientX, e.clientY);
+        renderStick(dx, dy, true);
+        onAnalogSteer(e.pointerId, dx, true);
+        onAnalogLean(e.pointerId, dx * 0.85, true);
+        onRiderWeight?.(dy);
+      }}
+      onPointerUp={(e) => {
+        if (activePointerRef.current !== e.pointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        resetStick();
+      }}
+      onPointerCancel={(e) => {
+        if (activePointerRef.current === e.pointerId) resetStick();
+      }}
+      onLostPointerCapture={(e) => {
+        if (activePointerRef.current === e.pointerId) resetStick();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+      className="analog-steer-zone pointer-events-auto relative select-none w-[138px] h-[138px] sm:w-[154px] sm:h-[154px] rounded-full border-2 border-amber-300/42 bg-[#141009]/78 shadow-lg shadow-black/45 flex items-center justify-center"
+      style={{ opacity }}
+    >
+      <div className="absolute inset-4 rounded-full border border-white/15 pointer-events-none" />
+      <span ref={readoutRef} className="absolute top-2.5 text-[8px] font-display font-bold tracking-[0.18em] text-amber-200/85 uppercase pointer-events-none">
+        STEER · WT
+      </span>
+      <span className="absolute bottom-2 text-[8px] font-sans font-semibold text-amber-200/55 uppercase pointer-events-none">
+        BACK
+      </span>
+      <div
+        ref={puckRef}
+        className="absolute left-1/2 top-1/2 w-[50px] h-[50px] sm:w-[56px] sm:h-[56px] rounded-full border-2 border-amber-200/95 bg-gradient-to-b from-[#d97706] to-[#78350f] shadow-[0_4px_14px_rgba(217,119,6,0.55)] pointer-events-none"
+        style={{ transform: 'translate3d(-50%, -50%, 0)' }}
+      />
+    </div>
+  );
+};
+
 interface DirtBikeTouchControlsProps {
   steeringStyle: SteeringStyle;
   buttonSize: number;
@@ -714,6 +845,8 @@ interface DirtBikeTouchControlsProps {
   onAnalogSteer: (pointerId: number, rawValue: number, active: boolean) => void;
   onAnalogPedal: (pointerId: number, rawValue: number, active: boolean) => void;
   onAnalogLean: (pointerId: number, rawValue: number, active: boolean) => void;
+  onRiderWeight?: (rawValue: number) => void;
+  onBikeShift?: (dir: -1 | 1) => void;
   onPointerControl: (
     pointerId: number,
     control: TouchControlName,
@@ -729,6 +862,8 @@ export const DirtBikeTouchControls: React.FC<DirtBikeTouchControlsProps> = ({
   onAnalogSteer,
   onAnalogPedal,
   onAnalogLean,
+  onRiderWeight,
+  onBikeShift,
   onPointerControl,
   onClearAll,
 }) => {
@@ -743,65 +878,94 @@ export const DirtBikeTouchControls: React.FC<DirtBikeTouchControlsProps> = ({
       className="fixed inset-x-0 bottom-0 z-15 pointer-events-none flex items-end justify-between safe-touch-pad"
       aria-label="Touch dirt bike controls"
     >
-      {/* Left Thumb: Dedicated Lean Slider stacked cleanly above Steering */}
+      {/* Left Thumb: Unified 2D Virtual Stick (X = Steer/Lean, Y = Rider Weight / Wheelie) */}
       <div className="flex flex-col items-start gap-1.5">
-        <AnalogLeanSlider onAnalogLean={onAnalogLean} opacity={buttonOpacity} />
         {steeringStyle === 'slider' ? (
-          <AnalogSteerSlider onAnalogSteer={onAnalogSteer} opacity={buttonOpacity} />
+          <BikeVirtualStick2D
+            onAnalogSteer={onAnalogSteer}
+            onAnalogLean={onAnalogLean}
+            onRiderWeight={onRiderWeight}
+            opacity={buttonOpacity}
+          />
         ) : (
-          <div className="flex items-center gap-2.5">
+          <>
+            <AnalogLeanSlider onAnalogLean={onAnalogLean} opacity={buttonOpacity} />
+            <div className="flex items-center gap-2.5">
+              <HoldButton
+                control="left"
+                label="Steer bike left"
+                size={buttonSize}
+                opacity={buttonOpacity}
+                className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px]"
+                onPointerChange={onPointerControl}
+              >
+                <ChevronLeft className="w-9 h-9" strokeWidth={2.6} />
+              </HoldButton>
+              <HoldButton
+                control="right"
+                label="Steer bike right"
+                size={buttonSize}
+                opacity={buttonOpacity}
+                className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px]"
+                onPointerChange={onPointerControl}
+              >
+                <ChevronRight className="w-9 h-9" strokeWidth={2.6} />
+              </HoldButton>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Right Thumb: Optional compact Manual Shift + Progressive Throttle/Brake axis */}
+      <div className="flex items-end gap-2">
+        {onBikeShift && (
+          <div className="flex flex-col gap-1.5 pointer-events-auto">
+            <button
+              type="button"
+              aria-label="Shift gear up"
+              onPointerDown={(e) => { e.preventDefault(); onBikeShift(1); }}
+              className="w-11 h-10 rounded-lg border border-amber-300/45 bg-[#191309]/85 text-amber-200 font-display font-bold text-xs shadow cursor-pointer"
+            >
+              G+
+            </button>
+            <button
+              type="button"
+              aria-label="Shift gear down"
+              onPointerDown={(e) => { e.preventDefault(); onBikeShift(-1); }}
+              className="w-11 h-10 rounded-lg border border-white/25 bg-[#0f172a]/85 text-slate-200 font-display font-bold text-xs shadow cursor-pointer"
+            >
+              G-
+            </button>
+          </div>
+        )}
+        {steeringStyle === 'slider' ? (
+          <AnalogPedalSlider onAnalogPedal={onAnalogPedal} opacity={buttonOpacity} />
+        ) : (
+          <div className="flex items-end gap-2 sm:gap-3">
             <HoldButton
-              control="left"
-              label="Steer bike left"
+              control="brake"
+              label="Bike brake"
               size={buttonSize}
               opacity={buttonOpacity}
-              className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px]"
+              className="touch-btn-brake w-[68px] h-[68px] sm:w-[78px] sm:h-[78px] text-xs font-display font-bold tracking-wider uppercase bg-[#2c1215]/80 border-red-300/35"
               onPointerChange={onPointerControl}
             >
-              <ChevronLeft className="w-9 h-9" strokeWidth={2.6} />
+              Brake
             </HoldButton>
             <HoldButton
-              control="right"
-              label="Steer bike right"
+              control="throttle"
+              label="Bike throttle"
               size={buttonSize}
+              height={buttonSize * 1.45}
               opacity={buttonOpacity}
-              className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px]"
+              className="w-[74px] h-[94px] sm:w-[86px] sm:h-[108px] text-sm sm:text-base font-display font-bold tracking-wider uppercase bg-[#1a2210]/84 border-amber-300/50"
               onPointerChange={onPointerControl}
             >
-              <ChevronRight className="w-9 h-9" strokeWidth={2.6} />
+              Gas
             </HoldButton>
           </div>
         )}
       </div>
-
-      {/* Right Thumb: Throttle & Brake */}
-      {steeringStyle === 'slider' ? (
-        <AnalogPedalSlider onAnalogPedal={onAnalogPedal} opacity={buttonOpacity} />
-      ) : (
-        <div className="flex items-end gap-2 sm:gap-3">
-          <HoldButton
-            control="brake"
-            label="Bike brake"
-            size={buttonSize}
-            opacity={buttonOpacity}
-            className="touch-btn-brake w-[68px] h-[68px] sm:w-[78px] sm:h-[78px] text-xs font-display font-bold tracking-wider uppercase bg-[#2c1215]/80 border-red-300/35"
-            onPointerChange={onPointerControl}
-          >
-            Brake
-          </HoldButton>
-          <HoldButton
-            control="throttle"
-            label="Bike throttle"
-            size={buttonSize}
-            height={buttonSize * 1.45}
-            opacity={buttonOpacity}
-            className="w-[74px] h-[94px] sm:w-[86px] sm:h-[108px] text-sm sm:text-base font-display font-bold tracking-wider uppercase bg-[#1a2210]/84 border-amber-300/50"
-            onPointerChange={onPointerControl}
-          >
-            Gas
-          </HoldButton>
-        </div>
-      )}
     </div>
   );
 };

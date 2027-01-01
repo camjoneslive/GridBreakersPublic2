@@ -71,6 +71,26 @@ import {
   stepWarhawkTurret,
   WARHAWK_TURRET_CAPACITY,
 } from './warhawkCore';
+import {
+  clampToConnectedWorldBounds,
+  getRegionAt,
+  getRegionStreamTier,
+  isOnConnectingHighway,
+  sampleConnectedWorldTerrain,
+  WORLD_REGION_LIST,
+} from './connectedWorldCore';
+import {
+  createBodyguardRuntime,
+  createCompanionSuv,
+  stepBodyguardAi,
+} from './bodyguardCore';
+import {
+  computeUniversalVehicleCamera,
+  cycleCameraForClass,
+  getAllowedCamerasForClass,
+  SHARED_VEHICLE_SPECS,
+  stepSpringDamper,
+} from './vehicleDynamics';
 import { SurfaceType, VehicleState } from '../types';
 
 function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
@@ -410,12 +430,15 @@ describe('Dirt Bike Core', () => {
   });
 });
 
-describe('5-Vehicle Fleet & Seat Anchors', () => {
-  it('spawns 5 independent vehicles with unique IDs, owners, and positions and resets cleanly', () => {
+describe('6-Vehicle Fleet & Seat Anchors', () => {
+  it('spawns 6 independent vehicles incl. Warhawk and Kane SUV with unique IDs and owners', () => {
     const camCar = makeVehicleState({ x: 99, z: -40 });
     const fleet = createLabVehicleFleet();
-    assert.equal(Object.keys(FLEET_SPAWNS).length, 5);
+    assert.equal(Object.keys(FLEET_SPAWNS).length, 6);
     assert.ok(FLEET_SPAWNS.warhawk, 'warhawk spawn is registered in FLEET_SPAWNS');
+    assert.ok(FLEET_SPAWNS['car-kane'], "Kane's Interceptor SUV spawn is registered in FLEET_SPAWNS");
+    assert.equal(FLEET_SPAWNS['car-kane'].owner, 'kane');
+    assert.equal(FLEET_SPAWNS['car-kane'].kind, 'suv');
     assert.notEqual(fleet.camBike.id, fleet.marcusBike.id);
     assert.equal(fleet.camBike.owner, 'cam');
     assert.equal(fleet.marcusBike.owner, 'marcus');
@@ -523,19 +546,29 @@ describe('Warhawk Dune Buggy, Crew, Turret & Shared Camera Modes', () => {
     assert.equal(whLow.slipRatio, 0, 'parked Warhawk reports zero tire slip');
   });
 
-  it('operates rotary minigun turret yaw/pitch clamps, firing, recoil, and reload cycle', () => {
+  it('operates rotary minigun turret yaw/pitch clamps, spin-up gate, barrel heat, recoil, and reload', () => {
     const wh = createWarhawkState(0, 0, 0);
     stepWarhawkTurret(wh, 0.5, 5.0, false, false, 0.04);
     assert.equal(wh.turretPitch, 0.58, 'turret pitch clamps to upper limit');
     stepWarhawkTurret(wh, 0, -5.0, false, false, 0.04);
     assert.equal(wh.turretPitch, -0.22, 'turret pitch clamps to lower limit');
 
-    const fired = stepWarhawkTurret(wh, 0, 0, true, false, 0.05);
-    assert.equal(fired, true);
-    assert.equal(wh.turretAmmo, WARHAWK_TURRET_CAPACITY - 1);
-    assert.ok(wh.turretRecoil > 0.4);
+    // First frame begins spin-up before clearing firing gate
+    const firstTick = stepWarhawkTurret(wh, 0, 0, true, false, 0.04);
+    assert.equal(firstTick, false);
+    assert.ok(wh.turretSpinUp > 0);
+
+    // Hold trigger to clear spin-up gate and fire rotary volley
+    let firedAny = false;
+    for (let i = 0; i < 12; i++) {
+      if (stepWarhawkTurret(wh, 0, 0, true, false, 0.05)) firedAny = true;
+    }
+    assert.equal(firedAny, true, 'rotary minigun fires once spun up');
+    assert.ok(wh.turretAmmo < WARHAWK_TURRET_CAPACITY);
+    assert.ok(wh.turretBarrelHeat > 0.05, 'sustained fire raises barrel heat glow');
     assert.ok(wh.turretBarrelSpin > 0);
 
+    const hotHeat = wh.turretBarrelHeat;
     stepWarhawkTurret(wh, 0, 0, false, true, 0.05);
     assert.ok(wh.turretReloadTimer > 0);
     for (let i = 0; i < 45; i++) {
@@ -543,17 +576,22 @@ describe('Warhawk Dune Buggy, Crew, Turret & Shared Camera Modes', () => {
     }
     assert.equal(wh.turretReloadTimer, 0);
     assert.equal(wh.turretAmmo, WARHAWK_TURRET_CAPACITY);
+    assert.ok(wh.turretBarrelHeat < hotHeat, 'barrel cools down after releasing trigger');
   });
 
-  it('cycles shared vehicle camera modes per vehicle kind', () => {
+  it('cycles shared universal vehicle camera modes across car, dirtbike, suv, and warhawk', () => {
     assert.deepEqual(getAllowedCameraModes('car'), ['chase', 'hood', 'cockpit']);
-    assert.deepEqual(getAllowedCameraModes('dirtbike'), ['chase', 'cockpit']);
+    assert.deepEqual(getAllowedCameraModes('dirtbike'), ['chase', 'hood', 'cockpit']);
+    assert.deepEqual(getAllowedCameraModes('suv'), ['chase', 'hood', 'cockpit']);
     assert.deepEqual(getAllowedCameraModes('warhawk'), ['chase', 'hood', 'cockpit', 'gunner']);
 
     assert.equal(cycleVehicleCameraMode('chase', 'car'), 'hood');
     assert.equal(cycleVehicleCameraMode('cockpit', 'car'), 'chase');
-    assert.equal(cycleVehicleCameraMode('chase', 'dirtbike'), 'cockpit');
+    assert.equal(cycleVehicleCameraMode('chase', 'dirtbike'), 'hood');
+    assert.equal(cycleVehicleCameraMode('hood', 'dirtbike'), 'cockpit');
     assert.equal(cycleVehicleCameraMode('cockpit', 'dirtbike'), 'chase');
+    assert.equal(cycleVehicleCameraMode('chase', 'suv'), 'hood');
+    assert.equal(cycleVehicleCameraMode('cockpit', 'suv'), 'chase');
     assert.equal(cycleVehicleCameraMode('cockpit', 'warhawk'), 'gunner');
     assert.equal(cycleVehicleCameraMode('gunner', 'warhawk'), 'chase');
     assert.equal(getCameraModeLabel('gunner'), 'GUNNER');
@@ -566,5 +604,154 @@ describe('Warhawk Dune Buggy, Crew, Turret & Shared Camera Modes', () => {
     assert.equal(sampleFacilityTerrain(-32, -35).surface, 'asphalt');
   });
 });
+
+describe('Connected 5-Region Open World', () => {
+  it('defines 5 regions, classifies coordinates accurately, and streams LOD tiers by distance', () => {
+    assert.equal(WORLD_REGION_LIST.length, 5);
+    assert.equal(getRegionAt(0, 0).id, 'lab');
+    assert.equal(getRegionAt(0, -155).id, 'hq');
+    assert.equal(getRegionAt(210, -20).id, 'city');
+    assert.equal(getRegionAt(175, -230).id, 'stunt');
+    assert.equal(getRegionAt(-220, 40).id, 'outlands');
+
+    assert.equal(getRegionStreamTier(0, 0, 'lab'), 'full');
+    assert.equal(getRegionStreamTier(-120, 40, 'city'), 'lod');
+    assert.equal(getRegionStreamTier(-320, 300, 'stunt'), 'culled');
+  });
+
+  it('preserves exact Reality Lab terrain delegation while connecting highways, stunt ramps, and Outlands oasis', () => {
+    for (const [x, z] of [[0, 0], [-70, -21], [68, 52], [-70, 38], [-32, -35]]) {
+      const a = sampleFacilityTerrain(x, z);
+      const b = sampleConnectedWorldTerrain(x, z);
+      assert.equal(b.surface, a.surface);
+      assert.equal(b.y, a.y);
+      assert.equal(b.inWater, a.inWater);
+    }
+    assert.equal(isOnConnectingHighway(0, -140), true);
+    assert.equal(sampleConnectedWorldTerrain(0, -140).surface, 'asphalt');
+    assert.equal(sampleConnectedWorldTerrain(0, -140).y, 0);
+    assert.ok(sampleConnectedWorldTerrain(110, -210).y > 2.5, 'Stunt Zone ramp elevates terrain');
+    assert.equal(sampleConnectedWorldTerrain(-195, 62).inWater, true, 'Outlands oasis basin contains water');
+    assert.equal(clampToConnectedWorldBounds(999, -999, 2).hitWall, true);
+  });
+});
+
+describe('6-Speed Dirt Bike Physics & Transmission', () => {
+  it('progresses through gears under throttle, supports manual shifts, engine braking, and wheelies', () => {
+    const bike = createDirtBike('bike-cam', 'cam', 0, -55, 0);
+    for (let i = 0; i < 220; i++) {
+      stepDirtBikePhysics(bike, { throttle: 1, brake: 0, steer: 0, lean: 0, riderWeight: 0 }, 0.04);
+    }
+    assert.ok(bike.speedAbs > 36, 'high-performance bike reaches highway speeds');
+    assert.ok(bike.gear >= 4, 'auto transmission upshifts across gears');
+    assert.ok(bike.rpm > 1250 && bike.rpm <= 12000);
+
+    // Engine braking engages on throttle release
+    stepDirtBikePhysics(bike, { throttle: 0, brake: 0, steer: 0, lean: 0 }, 0.04);
+    assert.equal(bike.engineBraking, true);
+
+    // Manual shift down works
+    bike.manualMode = true;
+    const prevGear = bike.gear;
+    stepDirtBikePhysics(bike, { throttle: 0.2, brake: 0, steer: 0, lean: 0, manualShift: -1 }, 0.04);
+    assert.equal(bike.gear, prevGear - 1);
+
+    // Wheelie lift when shifting rider weight back under acceleration in low gear
+    const stuntBike = createDirtBike('bike-cam', 'cam', 0, -55, 0);
+    for (let i = 0; i < 25; i++) {
+      stepDirtBikePhysics(stuntBike, { throttle: 1, brake: 0, steer: 0, lean: 0, riderWeight: -1 }, 0.04);
+    }
+    assert.ok(stuntBike.wheelieAngle > 0.05, 'shifting weight back raises front wheel under torque');
+  });
+});
+
+describe('Persistent Bodyguard Kane & Interceptor SUV', () => {
+  it('transitions cleanly across escort, stop, exit, protect, and return-to-vehicle states', () => {
+    const kane = createInitialRoster()[3];
+    kane.id = 'npc-bodyguard';
+    kane.name = 'Kane';
+    const suv = createCompanionSuv();
+    const rt = createBodyguardRuntime();
+
+    // Player enters vehicle -> Kane returns to SUV and then escorts
+    stepBodyguardAi(rt, kane, suv, {
+      playerInVehicle: true,
+      playerControllingKaneSuv: false,
+      playerX: 40,
+      playerZ: -55,
+      playerHeading: 0,
+      playerSpeedAbs: 18,
+    }, 0.04);
+    assert.equal(rt.aiState, 'ReturnToVehicle');
+
+    // Place Kane by SUV door -> enters SUV and follows player vehicle
+    kane.x = suv.x;
+    kane.z = suv.z;
+    stepBodyguardAi(rt, kane, suv, {
+      playerInVehicle: true,
+      playerControllingKaneSuv: false,
+      playerX: 40,
+      playerZ: -55,
+      playerHeading: 0,
+      playerSpeedAbs: 18,
+    }, 0.04);
+    assert.equal(rt.inSuv, true);
+    assert.equal(rt.aiState, 'FollowInVehicle');
+
+    // Player exits vehicle on foot while SUV is stopped -> Kane exits to guard on foot
+    suv.speedAbs = 0;
+    const exitOut = stepBodyguardAi(rt, kane, suv, {
+      playerInVehicle: false,
+      playerControllingKaneSuv: false,
+      playerX: suv.x + 3,
+      playerZ: suv.z,
+      playerHeading: 0,
+      playerSpeedAbs: 0,
+    }, 0.04);
+    assert.equal(exitOut.exitedVehicle, true);
+    assert.equal(rt.inSuv, false);
+    assert.equal(rt.aiState, 'ExitVehicle');
+
+    // Threat detected -> transitions into ProtectPlayer
+    stepBodyguardAi(rt, kane, suv, {
+      playerInVehicle: false,
+      playerControllingKaneSuv: false,
+      playerX: suv.x + 3,
+      playerZ: suv.z,
+      playerHeading: 0,
+      playerSpeedAbs: 0,
+      threatPos: { x: suv.x + 15, z: suv.z },
+    }, 0.04);
+    assert.equal(rt.aiState, 'ThreatDetected');
+    for (let i = 0; i < 12; i++) {
+      stepBodyguardAi(rt, kane, suv, {
+        playerInVehicle: false,
+        playerControllingKaneSuv: false,
+        playerX: suv.x + 3,
+        playerZ: suv.z,
+        playerHeading: 0,
+        playerSpeedAbs: 0,
+        threatPos: { x: suv.x + 15, z: suv.z },
+      }, 0.04);
+    }
+    assert.equal(rt.aiState, 'ProtectPlayer');
+  });
+});
+
+describe('Shared Vehicle Dynamics & Universal Cameras', () => {
+  it('provides consistent camera offsets and critically damped springs across all 4 vehicle classes', () => {
+    for (const cls of ['car', 'dirtbike', 'warhawk', 'suv'] as const) {
+      assert.ok(SHARED_VEHICLE_SPECS[cls].maxSpeedMs >= 40);
+      assert.ok(getAllowedCamerasForClass(cls).includes('hood'));
+      assert.ok(getAllowedCamerasForClass(cls).includes('cockpit'));
+      const cam = computeUniversalVehicleCamera(cls, 'chase', { x: 0, y: 0, z: 0, heading: 0, speedAbs: 20 });
+      assert.ok(cam.x < 0 && cam.lookX > 0 && cam.fov >= 60);
+    }
+    assert.equal(cycleCameraForClass('chase', 'dirtbike'), 'hood');
+    const spring = stepSpringDamper(0, 0, 1, 120, 16, 0.016);
+    assert.ok(spring.value > 0 && spring.velocity > 0);
+  });
+});
+
 
 

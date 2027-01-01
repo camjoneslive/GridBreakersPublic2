@@ -157,36 +157,58 @@ export function createDirtBikeRig(
     0,
   );
   body.add(brakeLight);
-  // Muffler & swingarm
-  const muffler = mkMesh(new THREE.CylinderGeometry(0.05, 0.056, 0.54, 8), exhaustMat, -0.58, 0.56, 0.17);
+  // Muffler, exhaust header, chain guard, rear sprocket & articulated swingarm shock!
+  const headerPipe = mkMesh(new THREE.CylinderGeometry(0.024, 0.028, 0.52, 8), exhaustMat, 0.18, 0.42, 0.14);
+  headerPipe.rotation.z = 0.92;
+  body.add(headerPipe);
+  const muffler = mkMesh(new THREE.CylinderGeometry(0.052, 0.058, 0.58, 10), exhaustMat, -0.58, 0.58, 0.17);
   muffler.rotation.z = Math.PI / 2 - 0.18;
   body.add(muffler);
-  body.add(mkMesh(new THREE.BoxGeometry(0.68, 0.08, 0.22), frameMat, -0.44, 0.38, 0));
+  body.add(mkMesh(new THREE.BoxGeometry(0.72, 0.08, 0.24), frameMat, -0.44, 0.38, 0)); // swingarm
+  // Chain & rear sprocket (left side -Z)
+  const sprocket = mkMesh(new THREE.CylinderGeometry(0.11, 0.11, 0.022, 12), exhaustMat, -0.76, 0.33, -0.105);
+  sprocket.rotation.x = Math.PI / 2;
+  body.add(sprocket);
+  body.add(mkMesh(new THREE.BoxGeometry(0.68, 0.036, 0.018), mkMat(0x27272a, 0.6, 0.7), -0.44, 0.40, -0.105));
+  // Visible red rear mono-shock spring!
+  const rearShock = mkMesh(new THREE.CylinderGeometry(0.036, 0.036, 0.36, 8), mkMat(0xdc2626, 0.38, 0.42), -0.32, 0.54, 0);
+  rearShock.rotation.z = 0.35;
+  body.add(rearShock);
+  // Radiator shrouds
+  body.add(mkMesh(new THREE.BoxGeometry(0.28, 0.28, 0.40), paintMat, 0.34, 0.70, 0));
 
-  // Rear knobby tire
+  // Rear knobby tire + brake disc
   const rearWheel = new THREE.Group();
   rearWheel.position.set(-0.76, 0.33, 0);
-  const rTire = mkMesh(new THREE.TorusGeometry(0.28, 0.07, 8, 18), rubberMat);
-  const rRim = mkMesh(new THREE.TorusGeometry(0.21, 0.02, 6, 16), rimMat);
+  const rTire = mkMesh(new THREE.TorusGeometry(0.28, 0.072, 8, 20), rubberMat);
+  const rRim = mkMesh(new THREE.TorusGeometry(0.21, 0.022, 6, 18), rimMat);
   const rHub = mkMesh(new THREE.CylinderGeometry(0.07, 0.07, 0.14, 10), rimMat);
   rHub.rotation.x = Math.PI / 2;
-  rearWheel.add(rTire, rRim, rHub);
+  const rDisc = mkMesh(new THREE.CylinderGeometry(0.13, 0.13, 0.012, 12), exhaustMat, 0, 0, 0.09);
+  rDisc.rotation.x = Math.PI / 2;
+  rearWheel.add(rTire, rRim, rHub, rDisc);
   body.add(rearWheel);
 
-  // Steering fork pivot (turns left/right cleanly)
+  // Steering USD Gold/Chrome fork pivot (turns left/right cleanly)
   const forkPivot = new THREE.Group();
   forkPivot.position.set(0.48, 0.88, 0);
   body.add(forkPivot);
-  const forkL = mkMesh(new THREE.CylinderGeometry(0.026, 0.024, 0.68, 8), exhaustMat, 0.12, -0.26, -0.11);
+  const goldForkMat = mkMat(0xd97706, 0.24, 0.82);
+  const forkL = mkMesh(new THREE.CylinderGeometry(0.030, 0.026, 0.42, 8), goldForkMat, 0.06, -0.10, -0.11);
   forkL.rotation.z = 0.42;
+  const forkLowL = mkMesh(new THREE.CylinderGeometry(0.022, 0.022, 0.38, 8), exhaustMat, 0.18, -0.38, -0.11);
+  forkLowL.rotation.z = 0.42;
   const forkR = forkL.clone();
   forkR.position.z = 0.11;
-  const handlebar = mkMesh(new THREE.CylinderGeometry(0.022, 0.022, 0.74, 8), frameMat, -0.02, 0.18, 0);
+  const forkLowR = forkLowL.clone();
+  forkLowR.position.z = 0.11;
+  const handlebar = mkMesh(new THREE.CylinderGeometry(0.022, 0.022, 0.78, 8), frameMat, -0.02, 0.18, 0);
   handlebar.rotation.x = Math.PI / 2;
-  const handGripL = mkMesh(new THREE.CylinderGeometry(0.028, 0.028, 0.14, 8), rubberMat, -0.02, 0.18, -0.34);
+  const dashPod = mkMesh(new THREE.BoxGeometry(0.08, 0.055, 0.18), mkMat(0x0284c7, 0.2, 0.3, { emissive: 0x0ea5e9, emissiveIntensity: 0.9 }), 0.08, 0.19, 0);
+  const handGripL = mkMesh(new THREE.CylinderGeometry(0.028, 0.028, 0.14, 8), rubberMat, -0.02, 0.18, -0.35);
   handGripL.rotation.x = Math.PI / 2;
   const handGripR = handGripL.clone();
-  handGripR.position.z = 0.34;
+  handGripR.position.z = 0.35;
   const fender = mkMesh(new THREE.BoxGeometry(0.46, 0.06, 0.17), paintMat, 0.28, -0.12, 0);
   fender.rotation.z = -0.12;
   const headlight = mkMesh(
@@ -196,7 +218,7 @@ export function createDirtBikeRig(
     0.04,
     0,
   );
-  forkPivot.add(forkL, forkR, handlebar, handGripL, handGripR, fender, headlight);
+  forkPivot.add(forkL, forkLowL, forkR, forkLowR, handlebar, dashPod, handGripL, handGripR, fender, headlight);
 
   const frontWheel = new THREE.Group();
   frontWheel.position.set(0.24, -0.55, 0);
@@ -391,6 +413,90 @@ export function createMarcusCarRig(
   }
 
   return { root, body, wheels, brakeLights, damageOverlay };
+}
+
+export interface InterceptorSuvRig {
+  root: THREE.Group;
+  body: THREE.Group;
+  wheels: THREE.Mesh[];
+  brakeLights: THREE.Mesh;
+  lightBar: THREE.Mesh;
+}
+
+/**
+ * Heavy armored tactical SUV rig for Kane (persistent AI bodyguard companion).
+ * Matte gunmetal body, push bumper, roof light bar, smoked armored glass, wide tires.
+ */
+export function createInterceptorSuvRig(
+  disposables: Array<{ dispose: () => void }>,
+): InterceptorSuvRig {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  root.add(body);
+
+  const mkMat = (color: number, roughness = 0.45, metalness = 0.52, opts?: THREE.MeshStandardMaterialParameters) => {
+    const m = new THREE.MeshStandardMaterial({ color, roughness, metalness, ...opts });
+    disposables.push(m);
+    return m;
+  };
+  const mkBox = (w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    disposables.push(geo);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    return m;
+  };
+
+  const armorMat = mkMat(0x1e293b, 0.58, 0.48);
+  const trimMat = mkMat(0x0f172a, 0.72, 0.35);
+  const glassMat = mkMat(0x090f18, 0.14, 0.42, { transparent: true, opacity: 0.82 });
+  const tireMat = mkMat(0x111317, 0.92, 0.04);
+
+  body.add(mkBox(4.78, 0.78, 2.08, armorMat, 0, 0.78, 0)); // lower hull
+  body.add(mkBox(4.92, 0.22, 2.12, trimMat, 0, 0.42, 0)); // side rock sliders & bumpers
+  body.add(mkBox(3.05, 0.68, 1.88, glassMat, -0.45, 1.48, 0)); // armored cabin
+  body.add(mkBox(2.96, 0.12, 1.90, armorMat, -0.48, 1.86, 0)); // roof rack cap
+  body.add(mkBox(0.32, 0.46, 1.56, trimMat, 2.48, 0.70, 0)); // bull bar
+  // Tactical roof light bar (amber/cyan standby glow)
+  const lightBar = mkBox(0.18, 0.10, 1.32, mkMat(0x38bdf8, 0.18, 0.2, { emissive: 0x0ea5e9, emissiveIntensity: 1.4 }), 0.72, 1.97, 0);
+  body.add(lightBar);
+  // Headlights
+  body.add(mkBox(0.08, 0.16, 0.46, mkMat(0xe0f2fe, 0.12, 0.2, { emissive: 0xfef3c7, emissiveIntensity: 1.9 }), 2.39, 0.84, -0.68));
+  body.add(mkBox(0.08, 0.16, 0.46, mkMat(0xe0f2fe, 0.12, 0.2, { emissive: 0xfef3c7, emissiveIntensity: 1.9 }), 2.39, 0.84, 0.68));
+  const brakeLights = mkBox(0.08, 0.18, 1.72, mkMat(0xef4444, 0.2, 0.1, { emissive: 0x991b1b, emissiveIntensity: 0.9 }), -2.39, 0.88, 0);
+  body.add(brakeLights);
+
+  const wheels: THREE.Mesh[] = [];
+  const wheelGeo = new THREE.CylinderGeometry(0.43, 0.43, 0.34, 16);
+  const rimGeo = new THREE.CylinderGeometry(0.27, 0.27, 0.355, 12);
+  const hubGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.375, 10);
+  const rimMat = mkMat(0x94a3b8, 0.28, 0.86);
+  const hubMat = mkMat(0x0f172a, 0.42, 0.65);
+  const spokeMat = mkMat(0x64748b, 0.32, 0.82);
+  const spokeGeo = new THREE.BoxGeometry(0.055, 0.365, 0.48);
+  disposables.push(wheelGeo, rimGeo, hubGeo, spokeGeo);
+  for (const [wx, wz] of [[1.52, -1.04], [1.52, 1.04], [-1.52, -1.04], [-1.52, 1.04]]) {
+    const wm = new THREE.Mesh(wheelGeo, tireMat);
+    wm.rotation.x = Math.PI / 2;
+    wm.position.set(wx, 0.43, wz);
+    wm.castShadow = true;
+
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    wm.add(rim);
+    const s1 = new THREE.Mesh(spokeGeo, spokeMat);
+    const s2 = new THREE.Mesh(spokeGeo, spokeMat);
+    s2.rotation.y = Math.PI / 2;
+    wm.add(s1, s2);
+    const hub = new THREE.Mesh(hubGeo, hubMat);
+    wm.add(hub);
+
+    root.add(wm);
+    wheels.push(wm);
+  }
+
+  return { root, body, wheels, brakeLights, lightBar };
 }
 
 /**

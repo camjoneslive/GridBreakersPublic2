@@ -609,13 +609,20 @@ export function createWarhawkRig(): WarhawkRig {
     turretPitchPivot.add(grip);
   }
 
-  // Spinning 6-barrel cluster
+  // Spinning 6-barrel cluster with thermal heat glow material
+  const barrelHeatMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.34,
+    metalness: 0.86,
+    emissive: 0xff5a1f,
+    emissiveIntensity: 0,
+  });
   const barrelCluster = new THREE.Group();
   barrelCluster.position.set(0.28, 0.02, 0);
   turretPitchPivot.add(barrelCluster);
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2;
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.24, 6), matRawSteel);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.24, 6), barrelHeatMat);
     barrel.rotation.z = Math.PI * 0.5;
     barrel.position.set(0.62, Math.cos(ang) * 0.048, Math.sin(ang) * 0.048);
     barrel.castShadow = true;
@@ -683,6 +690,7 @@ export function createWarhawkRig(): WarhawkRig {
     turretPitchPivot.rotation.z = state.turretPitch;
     barrelCluster.position.x = 0.28 - state.turretRecoil * 0.14;
     barrelCluster.rotation.x = state.turretBarrelSpin;
+    barrelHeatMat.emissiveIntensity = state.turretBarrelHeat * 2.2;
     muzzleFlash.visible = state.muzzleFlashTimer > 0;
     if (muzzleFlash.visible) {
       const s = 0.85 + Math.random() * 0.55;
@@ -744,7 +752,7 @@ export function createWarhawkRig(): WarhawkRig {
     for (const mat of [
       matArmorDark, matArmorRed, matSkullSide, matSkullDoor, matRollCage,
       matRawSteel, matChrome, matExhaust, matCoilRed, matTire, matRim,
-      matSeat, matCargo, matFuelCan, matDashScreen, matAmberLamp, matBrakeLamp, matFlash, beamMat,
+      matSeat, matCargo, matFuelCan, matDashScreen, matAmberLamp, matBrakeLamp, matFlash, beamMat, barrelHeatMat,
     ]) {
       mat.dispose();
     }

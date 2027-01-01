@@ -1,4 +1,7 @@
-import { clampToFacilityBounds, sampleFacilityTerrain } from './environmentCore';
+import {
+  clampToConnectedWorldBounds as clampToFacilityBounds,
+  sampleConnectedWorldTerrain as sampleFacilityTerrain,
+} from './connectedWorldCore';
 
 export type CharacterRole = 'player' | 'driver' | 'weapons' | 'companion' | 'engineer';
 

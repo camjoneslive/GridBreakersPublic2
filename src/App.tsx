@@ -408,6 +408,7 @@ export default function App() {
                   onSetTurretFire={(a) => engineRef.current?.labSetTurretFire(a)}
                   onReloadTurret={() => engineRef.current?.labReloadTurret()}
                   onToggleElenaCommand={() => engineRef.current?.labToggleElenaCommand()}
+                  onToggleBikeManualMode={() => engineRef.current?.labToggleBikeManualMode()}
                   onRagdollTest={() => engineRef.current?.labTriggerRagdollTest()}
                   onPauseMenu={() => {
                     engineRef.current?.clearTouchInputs();
@@ -470,6 +471,8 @@ export default function App() {
                     onAnalogSteer={handleAnalogSteer}
                     onAnalogPedal={handleAnalogPedal}
                     onAnalogLean={handleAnalogLean}
+                    onRiderWeight={(v) => engineRef.current?.labSetBikeRiderWeight(v)}
+                    onBikeShift={(dir) => engineRef.current?.labShiftBikeGear(dir)}
                     onPointerControl={handlePointerControl}
                     onClearAll={handleClearTouch}
                   />
@@ -478,6 +481,7 @@ export default function App() {
               {showTouchControls &&
                 (snap.mode !== GameMode.RealityLab ||
                   snap.realityLab?.controllingVehicleKind === 'vx01' ||
+                  snap.realityLab?.controllingVehicleKind === 'suv' ||
                   (snap.realityLab?.controllingVehicleKind === 'warhawk' && !snap.realityLab?.warhawk.inGunnerSeat)) && (
                   <TouchControls
                     steeringStyle={settings.steeringStyle}

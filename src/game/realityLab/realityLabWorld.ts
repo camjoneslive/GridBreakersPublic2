@@ -4,6 +4,7 @@ import {
   CharacterRole,
   CharacterState,
   applyCharacterLook,
+  createCharacter,
   createInitialRoster,
   resolveCharacterCollisions,
   stepCharacterPhysics,
@@ -21,14 +22,34 @@ import {
   VehicleSeatAnchor,
 } from './dirtBikeCore';
 import {
-  clampToFacilityBounds,
   FACILITY_BOUNDS,
   HIGH_SPEED_STRAIGHT,
   LAB_SURFACES,
-  sampleFacilityTerrain,
   SKIDPAD,
   WATER_BASIN,
 } from './environmentCore';
+import {
+  clampToConnectedWorldBounds as clampToFacilityBounds,
+  CONNECTED_WORLD_BOUNDS,
+  getRegionAt,
+  sampleConnectedWorldTerrain as sampleFacilityTerrain,
+  WorldRegionId,
+} from './connectedWorldCore';
+import { createConnectedWorldScene } from './connectedWorldScene';
+import { createBrassCasingPool } from './brassCasingPool';
+import {
+  BodyguardAiState,
+  CompanionSuvState,
+  createBodyguardRuntime,
+  createCompanionSuv,
+  getSuvSeatWorld,
+  resetCompanionSuv,
+  stepBodyguardAi,
+} from './bodyguardCore';
+import {
+  computeUniversalVehicleCamera,
+  SharedVehicleClass,
+} from './vehicleDynamics';
 import {
   createExperimentRecorder,
   ExperimentRecorder,
@@ -50,6 +71,7 @@ import {
   buildDetailedRifleRig,
   createCarDamageOverlay,
   createDirtBikeRig,
+  createInterceptorSuvRig,
   createLabParticleSystem,
   createMarcusCarRig,
 } from './labRigs';
@@ -122,13 +144,13 @@ export interface CharacterVisualRig {
   dispose: () => void;
 }
 
-export type ActiveVehicleKind = 'none' | 'vx01' | 'dirtbike' | 'warhawk';
+export type ActiveVehicleKind = 'none' | 'vx01' | 'dirtbike' | 'warhawk' | 'suv';
 
 export interface FleetSummaryItem {
   id: FleetVehicleId;
   label: string;
-  owner: 'cam' | 'marcus';
-  kind: 'car' | 'dirtbike' | 'warhawk';
+  owner: 'cam' | 'marcus' | 'kane';
+  kind: 'car' | 'dirtbike' | 'warhawk' | 'suv';
   damagePct: number;
   occupiedBy: string | null;
 }
@@ -153,6 +175,8 @@ export interface WarhawkTelemetrySnapshot {
   damagePct: number;
   turretAmmo: number;
   turretReloading: boolean;
+  turretSpinUp: number;
+  turretBarrelHeat: number;
   inGunnerSeat: boolean;
   passengerDoorOpen: boolean;
   crew: { driver: string | null; passenger: string | null; gunner: string | null };
@@ -169,6 +193,15 @@ export interface RealityLabSnapshot {
   lightingPreset: LabLightingPreset;
   tuning: LabVehicleTuning;
   showTelemetry: boolean;
+  regionId: WorldRegionId;
+  regionName: string;
+  regionTagline: string;
+  streamSummary: Record<WorldRegionId, string>;
+  bodyguardState: BodyguardAiState;
+  bodyguardStatus: string;
+  bikeGear: number;
+  bikeRpm: number;
+  bikeManualMode: boolean;
   warhawk: WarhawkTelemetrySnapshot;
   posture: CharacterState['posture'];
   surfaceLabel: string;
@@ -822,6 +855,8 @@ export interface RealityLabSystem {
   vehicleDamage: VehicleDamageState;
   fleet: LabVehicleFleet;
   warhawk: WarhawkState;
+  kaneSuv: CompanionSuvState;
+  kane: CharacterState;
   recorder: ExperimentRecorder;
   playerBike: DirtBikeState;
   controllingVehicle: boolean;
@@ -841,7 +876,7 @@ export interface RealityLabSystem {
     onImpactSound?: (intensity: number) => void,
     carInput?: LabCarInput,
     warhawkInput?: WarhawkInput,
-    onTurretShot?: () => void,
+    onTurretShot?: (spinUp?: number) => void,
     onDoorClunk?: (open: boolean) => void,
   ) => void;
   updateVisuals: (elapsedTime: number, vehicle: VehicleState, vehicleRoot?: THREE.Group) => void;
@@ -857,6 +892,9 @@ export interface RealityLabSystem {
   toggleWarhawkGunner: () => boolean;
   setTurretFiring: (held: boolean) => void;
   reloadWarhawkTurret: () => void;
+  setBikeRiderWeight: (value: number) => void;
+  shiftBikeGear: (dir: -1 | 1) => void;
+  toggleBikeManualMode: () => boolean;
   setLightingPreset: (preset: LabLightingPreset) => void;
   setTuning: (partial: Partial<LabVehicleTuning>) => void;
   resetTuning: () => void;
@@ -956,6 +994,15 @@ export function createRealityLabSystem(): RealityLabSystem {
   const disposables: Array<{ dispose: () => void }> = [];
 
   const roster = createInitialRoster();
+  const kane = createCharacter('npc-bodyguard', 'Kane', 'companion', -14.8, -2.0, -Math.PI * 0.5, 96, 1.88);
+  kane.statusText = 'Bodyguard · Guarding';
+  kane.weaponEquipped = false;
+  const kaneSuv = createCompanionSuv();
+  const bodyguardRt = createBodyguardRuntime();
+  const connectedWorld = createConnectedWorldScene();
+  const brassCasings = createBrassCasingPool(96);
+  group.add(connectedWorld.group, brassCasings.mesh);
+
   const panels = createDefaultFacilityPanels();
   const debris = createDebrisPool();
   const interactions = createFacilityInteractions();
@@ -967,7 +1014,7 @@ export function createRealityLabSystem(): RealityLabSystem {
     FLEET_SPAWNS.warhawk.spawnHeading,
   );
   const recorder = createExperimentRecorder();
-  const experimentLog: string[] = ['Lab ready: 5 vehicles incl. Warhawk online'];
+  const experimentLog: string[] = ['Connected World online: 5 regions, 6 vehicles, Kane escort ready'];
 
   const pushLog = (msg: string) => {
     const clean = msg.trim();
@@ -986,6 +1033,8 @@ export function createRealityLabSystem(): RealityLabSystem {
   let showTelemetry = false;
   let turretFiringHeld = false;
   let turretReloadPending = false;
+  let bikeRiderWeight = 0;
+  let bikePendingShift: -1 | 0 | 1 = 0;
   let trackStampTimer = 0;
   let elenaDoorSoundFired = false;
   let nearestPrompt: NearestInteraction | null = null;
@@ -996,6 +1045,8 @@ export function createRealityLabSystem(): RealityLabSystem {
   let marcusModeTimer = 0;
   let marcusPrefersBike = false;
   let lastElapsed = 0;
+  let lastCamX = 0;
+  let lastCamZ = 0;
 
   const getActiveCameraMode = (): VehicleCameraMode => {
     if (!activeVehicleId) return cameraFirstPerson ? 'cockpit' : 'chase';
@@ -1006,6 +1057,7 @@ export function createRealityLabSystem(): RealityLabSystem {
   const getVehicleKind = (): ActiveVehicleKind => {
     if (!activeVehicleId) return 'none';
     if (activeVehicleId === 'warhawk') return 'warhawk';
+    if (activeVehicleId === 'car-kane') return 'suv';
     return activeVehicleId === 'bike-cam' || activeVehicleId === 'bike-marcus' ? 'dirtbike' : 'vx01';
   };
 
@@ -1188,36 +1240,30 @@ export function createRealityLabSystem(): RealityLabSystem {
     }
   }
 
-  // Expanded Perimeter Walls + Steel Pilasters + Distant Industrial Skyline
-  const fW = FACILITY_BOUNDS.maxX - FACILITY_BOUNDS.minX;
-  const fD = FACILITY_BOUNDS.maxZ - FACILITY_BOUNDS.minZ;
-  addBox(fW + 2, 10, 1.4, 0, 5, FACILITY_BOUNDS.minZ, wallMat);
-  addBox(fW + 2, 10, 1.4, 0, 5, FACILITY_BOUNDS.maxZ, wallMat);
-  addBox(1.4, 10, fD + 2, FACILITY_BOUNDS.minX, 5, 0, wallMat);
-  addBox(1.4, 10, fD + 2, FACILITY_BOUNDS.maxX, 5, 0, wallMat);
-  addBox(fW, 0.28, 0.2, 0, 7.2, FACILITY_BOUNDS.minZ + 0.8, wallTrimMat);
-  addBox(fW, 0.28, 0.2, 0, 7.2, FACILITY_BOUNDS.maxZ - 0.8, wallTrimMat);
+  // Perimeter Walls WITH OPEN HIGHWAY GATEWAYS linking all 5 connected regions!
+  // North gate (x: -12..12 -> GRIDBREAKER HQ)
+  addBox(98, 10, 1.4, -61, 5, FACILITY_BOUNDS.minZ, wallMat);
+  addBox(98, 10, 1.4, 61, 5, FACILITY_BOUNDS.minZ, wallMat);
+  // South gate (x: -12..12 -> South Outlands Rim)
+  addBox(98, 10, 1.4, -61, 5, FACILITY_BOUNDS.maxZ, wallMat);
+  addBox(98, 10, 1.4, 61, 5, FACILITY_BOUNDS.maxZ, wallMat);
+  // West gate (z: -67..-43 -> The Outlands Expressway)
+  addBox(1.4, 10, 18, FACILITY_BOUNDS.minX, 5, -76, wallMat);
+  addBox(1.4, 10, 128, FACILITY_BOUNDS.minX, 5, 21, wallMat);
+  // East gate (z: -67..-43 -> Velocity District Avenue)
+  addBox(1.4, 10, 18, FACILITY_BOUNDS.maxX, 5, -76, wallMat);
+  addBox(1.4, 10, 128, FACILITY_BOUNDS.maxX, 5, 21, wallMat);
+  addBox(96, 0.28, 0.2, -61, 7.2, FACILITY_BOUNDS.minZ + 0.8, wallTrimMat);
+  addBox(96, 0.28, 0.2, 61, 7.2, FACILITY_BOUNDS.minZ + 0.8, wallTrimMat);
+  addBox(96, 0.28, 0.2, -61, 7.2, FACILITY_BOUNDS.maxZ - 0.8, wallTrimMat);
+  addBox(96, 0.28, 0.2, 61, 7.2, FACILITY_BOUNDS.maxZ - 0.8, wallTrimMat);
   for (let px = -95; px <= 95; px += 19) {
+    if (Math.abs(px) < 16) continue;
     addBox(1.0, 10.2, 1.2, px, 5.1, FACILITY_BOUNDS.minZ + 0.9, steelMat);
     addBox(1.0, 10.2, 1.2, px, 5.1, FACILITY_BOUNDS.maxZ - 0.9, steelMat);
   }
-  // Distant industrial skyline & gantry towers for scale/horizon storytelling
-  const skyMat = mkMat(0x3a4654, 0.94, 0.08);
-  const skyTrimMat = mkMat(0x4b5b6e, 0.88, 0.14);
-  const skyWinMat = mkMat(0x7aa2c4, 0.35, 0.25, { emissive: 0x1e3a5f, emissiveIntensity: 0.25 });
-  for (const [sx, sz, sw, sh, sd] of [
-    [-112, -142, 34, 24, 18],
-    [-46, -152, 42, 32, 20],
-    [22, -146, 36, 20, 16],
-    [88, -144, 40, 28, 18],
-    [152, -45, 22, 26, 34],
-    [154, 34, 24, 20, 28],
-    [-156, -20, 22, 30, 38],
-  ] as Array<[number, number, number, number, number]>) {
-    addBox(sw, sh, sd, sx, sh * 0.5, sz, skyMat);
-    addBox(sw + 1.2, 0.9, sd + 1.2, sx, sh + 0.45, sz, skyTrimMat);
-    addBox(sw * 0.82, 1.4, sd + 0.2, sx, sh * 0.72, sz, skyWinMat);
-  }
+  // Connected open-world regions (HQ, Velocity District, Stunt Zone, Outlands)
+  // now provide the real distant skyline, arches, and terrain outside the perimeter.
 
   // Off-Road 5-Surface Test Lanes (Mud, Sand, Rock washboards, Snow, Ice)
   addBox(48, 0.06, 4, 20, 0.02, 22, mkMat(LAB_SURFACES.mud.color, 0.96, 0.0));
@@ -1481,10 +1527,20 @@ export function createRealityLabSystem(): RealityLabSystem {
   const camBikeRig = createDirtBikeRig(FLEET_SPAWNS['bike-cam'].primaryColor, disposables);
   const marcusBikeRig = createDirtBikeRig(FLEET_SPAWNS['bike-marcus'].primaryColor, disposables);
   const marcusCarRig = createMarcusCarRig(disposables);
+  const kaneSuvRig = createInterceptorSuvRig(disposables);
+  const kaneRig = createCharacterRig('companion', 'Kane');
   const warhawkRig = createWarhawkRig();
   const trackDecals = createTrackDecalPool(320);
   const vx01DamageOverlay = createCarDamageOverlay(disposables);
-  group.add(camBikeRig.root, marcusBikeRig.root, marcusCarRig.root, warhawkRig.root, trackDecals.mesh);
+  group.add(
+    camBikeRig.root,
+    marcusBikeRig.root,
+    marcusCarRig.root,
+    kaneSuvRig.root,
+    kaneRig.root,
+    warhawkRig.root,
+    trackDecals.mesh,
+  );
 
   let attachedVehicleRoot: THREE.Group | null = null;
 
@@ -1501,17 +1557,19 @@ export function createRealityLabSystem(): RealityLabSystem {
     if (id === 'warhawk') return getWarhawkSeatWorld(warhawk, seat);
     if (id === 'car-cam') return getCarSeatWorld(camCar, seat === 'gunner' ? 'passenger' : seat);
     if (id === 'car-marcus') return getCarSeatWorld(fleet.marcusCar, seat === 'gunner' ? 'passenger' : seat);
+    if (id === 'car-kane') return getSuvSeatWorld(kaneSuv, seat === 'gunner' ? 'passenger' : seat);
     if (id === 'bike-cam') return getDirtBikeSeatWorld(fleet.camBike, seat === 'gunner' ? 'passenger' : seat);
     if (id === 'bike-marcus') return getDirtBikeSeatWorld(fleet.marcusBike, seat === 'gunner' ? 'passenger' : seat);
     return null;
   };
 
   const getVehicleCenter = (id: FleetVehicleId, camCar: VehicleState) => {
-    if (id === 'warhawk') return { x: warhawk.x, y: warhawk.y, z: warhawk.z, heading: warhawk.heading, kind: 'warhawk' as const };
-    if (id === 'car-cam') return { x: camCar.x, y: camCar.y, z: camCar.z, heading: camCar.heading, kind: 'car' as const };
-    if (id === 'car-marcus') return { x: fleet.marcusCar.x, y: fleet.marcusCar.y, z: fleet.marcusCar.z, heading: fleet.marcusCar.heading, kind: 'car' as const };
-    if (id === 'bike-cam') return { x: fleet.camBike.x, y: fleet.camBike.y, z: fleet.camBike.z, heading: fleet.camBike.heading, kind: 'dirtbike' as const };
-    return { x: fleet.marcusBike.x, y: fleet.marcusBike.y, z: fleet.marcusBike.z, heading: fleet.marcusBike.heading, kind: 'dirtbike' as const };
+    if (id === 'warhawk') return { x: warhawk.x, y: warhawk.y, z: warhawk.z, heading: warhawk.heading, pitch: warhawk.pitch, roll: warhawk.roll, kind: 'warhawk' as const };
+    if (id === 'car-cam') return { x: camCar.x, y: camCar.y, z: camCar.z, heading: camCar.heading, pitch: camCar.pitch, roll: camCar.roll, kind: 'car' as const };
+    if (id === 'car-marcus') return { x: fleet.marcusCar.x, y: fleet.marcusCar.y, z: fleet.marcusCar.z, heading: fleet.marcusCar.heading, pitch: fleet.marcusCar.pitch, roll: fleet.marcusCar.roll, kind: 'car' as const };
+    if (id === 'car-kane') return { x: kaneSuv.x, y: kaneSuv.y, z: kaneSuv.z, heading: kaneSuv.heading, pitch: kaneSuv.pitch, roll: kaneSuv.roll, kind: 'suv' as const };
+    if (id === 'bike-cam') return { x: fleet.camBike.x, y: fleet.camBike.y, z: fleet.camBike.z, heading: fleet.camBike.heading, pitch: fleet.camBike.pitch + fleet.camBike.wheelieAngle, roll: fleet.camBike.leanAngle, kind: 'dirtbike' as const };
+    return { x: fleet.marcusBike.x, y: fleet.marcusBike.y, z: fleet.marcusBike.z, heading: fleet.marcusBike.heading, pitch: fleet.marcusBike.pitch + fleet.marcusBike.wheelieAngle, roll: fleet.marcusBike.leanAngle, kind: 'dirtbike' as const };
   };
 
   const applyLightingPreset = (preset: LabLightingPreset) => {
@@ -2111,6 +2169,7 @@ export function createRealityLabSystem(): RealityLabSystem {
 
   const resetVehicles = (vehicle: VehicleState) => {
     resetLabVehicleFleet(fleet, vehicle);
+    resetCompanionSuv(kaneSuv);
     resetVehicleDamageState(vehicleDamage);
     resetWarhawkState(
       warhawk,
@@ -2124,6 +2183,7 @@ export function createRealityLabSystem(): RealityLabSystem {
     inWarhawkGunnerSeat = false;
     turretFiringHeld = false;
     trackDecals.clear();
+    brassCasings.clear();
     if (activeVehicleId) {
       activeVehicleId = null;
       const cam = getCam();
@@ -2131,7 +2191,7 @@ export function createRealityLabSystem(): RealityLabSystem {
       cam.occupiedVehicleId = null;
       cam.vehicleSeat = 'none';
     }
-    pushLog('All 5 vehicles & tracks reset');
+    pushLog('All 6 vehicles & tracks reset');
   };
 
   const resetNpcs = () => {
@@ -2155,9 +2215,21 @@ export function createRealityLabSystem(): RealityLabSystem {
     pushLog('Props, doors, tracks & particles reset');
   };
 
-  const fireWarhawkTurretRay = (onTurretShot?: () => void) => {
+  const fireWarhawkTurretRay = (onTurretShot?: (spinUp?: number) => void) => {
     const m = warhawk.turretMuzzleWorld;
-    onTurretShot?.();
+    onTurretShot?.(warhawk.turretSpinUp);
+    // Eject pooled spent brass shell casing to the right & upward from the rotary receiver
+    const rightX = -m.dirZ;
+    const rightZ = m.dirX;
+    const ejectSpeed = 2.6 + Math.random() * 1.4;
+    brassCasings.spawn(
+      m.x - m.dirX * 0.85,
+      m.y - 0.08,
+      m.z - m.dirZ * 0.85,
+      rightX * ejectSpeed + (Math.random() - 0.5) * 0.8,
+      2.3 + Math.random() * 1.1,
+      rightZ * ejectSpeed + (Math.random() - 0.5) * 0.8,
+    );
     let bestPanel: StructuralPanel | null = null;
     let bestDist = 72;
     for (let i = 0; i < panels.length; i++) {
@@ -2205,6 +2277,8 @@ export function createRealityLabSystem(): RealityLabSystem {
     vehicleDamage,
     fleet,
     warhawk,
+    kaneSuv,
+    kane,
     recorder,
     get controllingVehicle() { return activeVehicleId !== null; },
     get controllingVehicleKind() { return getVehicleKind(); },
@@ -2264,9 +2338,16 @@ export function createRealityLabSystem(): RealityLabSystem {
         particles.spawn(warhawk.x, warhawk.y + 0.15, warhawk.z, 0, 1.4, 0, 0xd6b77f, 0.35, 0.72, 4, 0.9);
       }
 
-      // Step dirt bikes & Marcus's GT
+      // Step dirt bikes, Marcus's GT & Kane's Interceptor SUV
+      const mergedBikeInput: DirtBikeInput = {
+        ...bikeInput,
+        riderWeight: bikeInput.riderWeight ?? bikeRiderWeight,
+        manualShift: bikeInput.manualShift ?? bikePendingShift,
+      };
+      bikePendingShift = 0;
+
       if (activeVehicleId === 'bike-cam') {
-        const ev = stepDirtBikePhysics(fleet.camBike, bikeInput, dt);
+        const ev = stepDirtBikePhysics(fleet.camBike, mergedBikeInput, dt);
         if (ev.landedHard) onImpactSound?.(0.32);
         if (ev.tippedOver) onImpactSound?.(0.45);
       } else {
@@ -2274,7 +2355,7 @@ export function createRealityLabSystem(): RealityLabSystem {
       }
 
       if (activeVehicleId === 'bike-marcus') {
-        const ev = stepDirtBikePhysics(fleet.marcusBike, bikeInput, dt);
+        const ev = stepDirtBikePhysics(fleet.marcusBike, mergedBikeInput, dt);
         if (ev.landedHard) onImpactSound?.(0.32);
         if (ev.tippedOver) onImpactSound?.(0.45);
       } else {
@@ -2291,6 +2372,10 @@ export function createRealityLabSystem(): RealityLabSystem {
         if (!marcus || marcus.occupiedVehicleId !== 'car-marcus') {
           stepSimpleCarPhysics(fleet.marcusCar, { throttle: 0, brake: 0.35, steer: 0 }, dt);
         }
+      }
+
+      if (activeVehicleId === 'car-kane' && carInput) {
+        stepSimpleCarPhysics(kaneSuv as unknown as SimpleCarState, carInput, dt);
       }
 
       // Sync Cam locomotion or seated inside any of the 5 vehicles (incl. Warhawk gunner!)
@@ -2326,6 +2411,48 @@ export function createRealityLabSystem(): RealityLabSystem {
         const npc = roster[i];
         const aiInput = stepNpcBrain(npc, cam, vehicle, dt, onWeaponShot, onDoorClunk);
         stepCharacterPhysics(npc, aiInput, dt);
+      }
+
+      // Step persistent AI bodyguard Kane & his Interceptor SUV
+      const playerAnchor = activeVehicleId ? getVehicleCenter(activeVehicleId, vehicle) : { x: cam.x, y: cam.y, z: cam.z, heading: cam.yaw };
+      const playerSpeedAbs = activeVehicleId
+        ? (activeVehicleId === 'warhawk'
+            ? warhawk.speedAbs
+            : activeVehicleId === 'car-cam'
+              ? vehicle.speedAbs
+              : activeVehicleId === 'car-marcus'
+                ? fleet.marcusCar.speedAbs
+                : activeVehicleId === 'car-kane'
+                  ? kaneSuv.speedAbs
+                  : activeVehicleId === 'bike-cam'
+                    ? fleet.camBike.speedAbs
+                    : fleet.marcusBike.speedAbs)
+        : Math.hypot(cam.vx, cam.vz);
+      const bgOut = stepBodyguardAi(
+        bodyguardRt,
+        kane,
+        kaneSuv,
+        {
+          playerInVehicle: activeVehicleId !== null,
+          playerControllingKaneSuv: activeVehicleId === 'car-kane',
+          playerX: playerAnchor.x,
+          playerZ: playerAnchor.z,
+          playerHeading: playerAnchor.heading,
+          playerSpeedAbs,
+          threatPos: null,
+        },
+        dt,
+      );
+      if (!bodyguardRt.inSuv) {
+        const kdx = bgOut.moveTargetX - kane.x;
+        const kdz = bgOut.moveTargetZ - kane.z;
+        const kdist = Math.hypot(kdx, kdz);
+        if (kdist > 0.65) {
+          kane.yaw = Math.atan2(kdz, kdx);
+          stepCharacterPhysics(kane, { moveForward: kdist > 1.8 ? 1 : 0.45, moveRight: 0, sprint: bgOut.wantsSprint, jump: false }, dt);
+        } else {
+          stepCharacterPhysics(kane, { moveForward: 0, moveRight: 0, sprint: false, jump: false }, dt);
+        }
       }
 
       // Keep carried objects anchored in hands
@@ -2494,19 +2621,22 @@ export function createRealityLabSystem(): RealityLabSystem {
       stepFacilityInteractions(interactions, dt, waterCurrentOn);
       stepStructuralPanels(panels, dt);
       const activeDebris = stepDebrisPool(debris, dt, (x, z) => sampleFacilityTerrain(x, z).y);
+      brassCasings.update(dt, (x, z) => sampleFacilityTerrain(x, z).y);
       particles.update(dt);
+      connectedWorld.update(lastCamX, lastCamZ, dt, lightingPreset);
 
       recorder.metrics.activeDebris = activeDebris;
       recorder.metrics.damagePct = activeVehicleId === 'warhawk' ? Math.round(warhawk.damagePct) : vehicleDamage.totalDamagePct;
       recorder.metrics.stabilityWarning = vehicleDamage.suspension > 0.65 || activeDebris > 105;
 
-      // Contextual prompt covering all 5 independent fleet vehicles
+      // Contextual prompt covering all 6 independent fleet vehicles (incl. Kane's Interceptor SUV)
       const fleetCandidates: FleetPromptCandidate[] = [
         { id: 'warhawk', kind: 'warhawk', label: FLEET_SPAWNS.warhawk.label, x: warhawk.x, z: warhawk.z },
         { id: 'car-cam', kind: 'car', label: FLEET_SPAWNS['car-cam'].label, x: vehicle.x, z: vehicle.z },
         { id: 'bike-cam', kind: 'dirtbike', label: FLEET_SPAWNS['bike-cam'].label, x: fleet.camBike.x, z: fleet.camBike.z },
         { id: 'car-marcus', kind: 'car', label: FLEET_SPAWNS['car-marcus'].label, x: fleet.marcusCar.x, z: fleet.marcusCar.z },
         { id: 'bike-marcus', kind: 'dirtbike', label: FLEET_SPAWNS['bike-marcus'].label, x: fleet.marcusBike.x, z: fleet.marcusBike.z },
+        { id: 'car-kane', kind: 'suv', label: FLEET_SPAWNS['car-kane'].label, x: kaneSuv.x, z: kaneSuv.z },
       ];
       nearestPrompt = findNearestInteraction(
         cam.x,
@@ -2600,15 +2730,18 @@ export function createRealityLabSystem(): RealityLabSystem {
       debrisMesh.instanceMatrix.needsUpdate = true;
       if (debrisMesh.instanceColor) debrisMesh.instanceColor.needsUpdate = true;
 
-      // Sync both Dirt Bike rigs
+      // Sync both Dirt Bike rigs (including wheelie lift angle!)
       const syncBikeRig = (rig: ReturnType<typeof createDirtBikeRig>, bk: DirtBikeState) => {
         rig.root.position.set(bk.x, bk.y, bk.z);
         rig.root.rotation.set(0, -bk.heading, 0);
         rig.body.position.y = -(bk.frontSuspension + bk.rearSuspension) * 0.08;
-        rig.body.rotation.set(bk.leanAngle, 0, bk.pitch);
+        rig.body.rotation.set(bk.leanAngle, 0, bk.pitch + bk.wheelieAngle);
         rig.forkPivot.rotation.set(0, -bk.steerAngle, 0);
         rig.frontWheel.rotation.z = -bk.wheelSpin;
         rig.rearWheel.rotation.z = -bk.wheelSpin;
+        if (rig.brakeLight.material instanceof THREE.MeshStandardMaterial) {
+          rig.brakeLight.material.emissiveIntensity = bk.braking ? 3.2 : 0.7;
+        }
       };
       syncBikeRig(camBikeRig, fleet.camBike);
       syncBikeRig(marcusBikeRig, fleet.marcusBike);
@@ -2627,6 +2760,26 @@ export function createRealityLabSystem(): RealityLabSystem {
         w.rotation.z = -mc.wheelSpin;
         if (i < 2) w.rotation.y = -mc.steerAngle;
       }
+
+      // Sync Kane's armored Interceptor SUV + Kane bodyguard character rig
+      kaneSuvRig.root.position.set(kaneSuv.x, kaneSuv.y, kaneSuv.z);
+      kaneSuvRig.root.rotation.set(0, -kaneSuv.heading, 0);
+      kaneSuvRig.body.rotation.set(kaneSuv.roll, 0, kaneSuv.pitch);
+      if (kaneSuvRig.brakeLights.material instanceof THREE.MeshStandardMaterial) {
+        kaneSuvRig.brakeLights.material.emissiveIntensity = kaneSuv.braking ? 3.2 : 0.85;
+      }
+      if (kaneSuvRig.lightBar.material instanceof THREE.MeshStandardMaterial) {
+        const alertMode = bodyguardRt.aiState === 'ThreatDetected' || bodyguardRt.aiState === 'ProtectPlayer';
+        kaneSuvRig.lightBar.material.emissive.setHex(alertMode ? 0xef4444 : 0x0ea5e9);
+        kaneSuvRig.lightBar.material.emissiveIntensity = alertMode ? 2.4 : lightingPreset === 'night' ? 1.8 : 1.0;
+      }
+      for (let i = 0; i < kaneSuvRig.wheels.length; i++) {
+        const w = kaneSuvRig.wheels[i];
+        w.rotation.z = -kaneSuv.wheelSpin;
+        if (i < 2) w.rotation.y = -kaneSuv.steerAngle;
+      }
+      const kaneAnchor = bodyguardRt.inSuv ? getSuvSeatWorld(kaneSuv, 'driver') : null;
+      kaneRig.update(kane, elapsedTime, kaneAnchor);
 
       // Sync Cam + all 4 NPC rigs with REAL seat anchors (never hiding riders!)
       const activeMode = getActiveCameraMode();
@@ -2690,8 +2843,12 @@ export function createRealityLabSystem(): RealityLabSystem {
             const ox = warhawk.x + Math.cos(orbitYaw) * baseDist;
             const oz = warhawk.z + Math.sin(orbitYaw) * baseDist;
             camera.position.lerp(new THREE.Vector3(ox, ct.posY + vehicleLookPitch * 2.0, oz), k);
+            lastCamX = ox;
+            lastCamZ = oz;
           } else {
             camera.position.lerp(new THREE.Vector3(ct.posX, ct.posY, ct.posZ), mode === 'gunner' ? 0.55 : 0.42);
+            lastCamX = ct.posX;
+            lastCamZ = ct.posZ;
           }
           camera.lookAt(ct.lookX, ct.lookY, ct.lookZ);
           if (Math.abs(camera.fov - ct.fov) > 0.3) {
@@ -2702,30 +2859,43 @@ export function createRealityLabSystem(): RealityLabSystem {
         }
 
         const vc = getVehicleCenter(activeVehicleId, vehicle);
-        const isBike = vc.kind === 'dirtbike';
-        const orbitYaw = vc.heading + vehicleLookYaw;
-        const lookCos = Math.cos(orbitYaw);
-        const lookSin = Math.sin(orbitYaw);
-        const hCos = Math.cos(vc.heading);
-        const hSin = Math.sin(vc.heading);
-
-        if (mode === 'hood') {
-          camera.position.set(vc.x + hCos * 1.15, vc.y + 1.04, vc.z + hSin * 1.15);
-          camera.lookAt(vc.x + hCos * 24, vc.y + 0.92, vc.z + hSin * 24);
-          camera.fov = 68;
-        } else if (mode === 'cockpit') {
-          const eyeH = isBike ? 1.50 : 1.18;
-          camera.position.set(vc.x + hCos * 0.25, vc.y + eyeH, vc.z + hSin * 0.25);
-          camera.lookAt(vc.x + lookCos * 22, vc.y + eyeH - 0.1 - vehicleLookPitch * 12, vc.z + lookSin * 22);
-          camera.fov = 72;
+        const cls: SharedVehicleClass =
+          vc.kind === 'dirtbike' ? 'dirtbike' : vc.kind === 'suv' ? 'suv' : 'car';
+        const spd =
+          activeVehicleId === 'car-cam'
+            ? vehicle.speedAbs
+            : activeVehicleId === 'car-marcus'
+              ? fleet.marcusCar.speedAbs
+              : activeVehicleId === 'car-kane'
+                ? kaneSuv.speedAbs
+                : activeVehicleId === 'bike-cam'
+                  ? fleet.camBike.speedAbs
+                  : fleet.marcusBike.speedAbs;
+        const ct = computeUniversalVehicleCamera(cls, mode, {
+          x: vc.x,
+          y: vc.y,
+          z: vc.z,
+          heading: vc.heading + (mode === 'chase' ? vehicleLookYaw : 0),
+          pitch: vc.pitch,
+          roll: vc.roll,
+          speedAbs: spd,
+        });
+        if (mode === 'chase') {
+          const dx = (ct.x - vc.x) * camDistanceScale;
+          const dz = (ct.z - vc.z) * camDistanceScale;
+          camera.position.lerp(new THREE.Vector3(vc.x + dx, ct.y + vehicleLookPitch * 2.2, vc.z + dz), k);
+          lastCamX = vc.x + dx;
+          lastCamZ = vc.z + dz;
         } else {
-          const dist = (isBike ? 5.6 : 7.6) * camDistanceScale;
-          const height = isBike ? 2.35 : 2.9;
-          camera.position.lerp(new THREE.Vector3(vc.x - lookCos * dist, vc.y + height + vehicleLookPitch * 2.2, vc.z - lookSin * dist), k);
-          camera.lookAt(vc.x + lookCos * 2.8, vc.y + (isBike ? 1.15 : 1.05) - vehicleLookPitch * 3.0, vc.z + lookSin * 2.8);
-          camera.fov = 66;
+          camera.position.lerp(new THREE.Vector3(ct.x, ct.y, ct.z), 0.55);
+          lastCamX = ct.x;
+          lastCamZ = ct.z;
         }
-        camera.updateProjectionMatrix();
+        camera.lookAt(ct.lookX, ct.lookY - (mode === 'chase' ? vehicleLookPitch * 3.0 : vehicleLookPitch * 9.0), ct.lookZ);
+        if (Math.abs(camera.fov - ct.fov) > 0.3) {
+          camera.fov += (ct.fov - camera.fov) * k;
+          camera.updateProjectionMatrix();
+        }
         return;
       }
 
@@ -2740,6 +2910,8 @@ export function createRealityLabSystem(): RealityLabSystem {
         const eyeH = cam.isRagdoll ? 0.55 : 1.66 - cam.crouchLevel * 0.62;
         camera.position.set(cam.x + cosY * 0.14, cam.y + eyeH, cam.z + sinY * 0.14);
         camera.lookAt(cam.x + cosY * 18, cam.y + eyeH - cam.pitch * 6, cam.z + sinY * 18);
+        lastCamX = cam.x;
+        lastCamZ = cam.z;
       } else {
         const armed = cam.weaponEquipped && !cam.isRagdoll;
         const dist = (armed ? (cam.aiming ? 2.8 : 4.2) : 5.4) * camDistanceScale;
@@ -2747,9 +2919,11 @@ export function createRealityLabSystem(): RealityLabSystem {
         const shoulderSide = armed ? (cam.aiming ? 0.72 : 0.66) : 0;
         const rightX = -sinY * shoulderSide;
         const rightZ = cosY * shoulderSide;
-        const desiredX = Math.max(FACILITY_BOUNDS.minX + 1.5, Math.min(FACILITY_BOUNDS.maxX - 1.5, cam.x - cosY * dist + rightX));
-        const desiredZ = Math.max(FACILITY_BOUNDS.minZ + 1.5, Math.min(FACILITY_BOUNDS.maxZ - 1.5, cam.z - sinY * dist + rightZ));
+        const desiredX = Math.max(CONNECTED_WORLD_BOUNDS.minX + 1.5, Math.min(CONNECTED_WORLD_BOUNDS.maxX - 1.5, cam.x - cosY * dist + rightX));
+        const desiredZ = Math.max(CONNECTED_WORLD_BOUNDS.minZ + 1.5, Math.min(CONNECTED_WORLD_BOUNDS.maxZ - 1.5, cam.z - sinY * dist + rightZ));
         camera.position.lerp(new THREE.Vector3(desiredX, cam.y + height, desiredZ), k);
+        lastCamX = desiredX;
+        lastCamZ = desiredZ;
         camera.lookAt(
           cam.x + cosY * (armed ? 10 : 3.2) + rightX * (armed ? 1.05 : 0),
           cam.y + (armed ? 1.48 : 1.25) - cam.crouchLevel * 0.35 - cam.pitch * (armed ? 6.5 : 4),
@@ -2904,6 +3078,22 @@ export function createRealityLabSystem(): RealityLabSystem {
       turretReloadPending = true;
     },
 
+    setBikeRiderWeight: (value) => {
+      bikeRiderWeight = Math.max(-1, Math.min(1, value));
+    },
+
+    shiftBikeGear: (dir) => {
+      bikePendingShift = dir;
+    },
+
+    toggleBikeManualMode: () => {
+      const next = !fleet.camBike.manualMode;
+      fleet.camBike.manualMode = next;
+      fleet.marcusBike.manualMode = next;
+      pushLog(`Dirt Bike shifting: ${next ? 'MANUAL' : 'AUTO'}`);
+      return next;
+    },
+
     setLightingPreset: applyLightingPreset,
 
     setTuning: (partial) => {
@@ -3002,10 +3192,12 @@ export function createRealityLabSystem(): RealityLabSystem {
       const elena = getElena();
       const activePos = activeVehicleId ? getVehicleCenter(activeVehicleId, vehicle) : { x: cam.x, z: cam.z };
       const terr = sampleFacilityTerrain(activePos.x, activePos.z);
+      const region = getRegionAt(activePos.x, activePos.z);
       const endT = recorder.frames.length > 0 ? recorder.frames[recorder.frames.length - 1].t : 0;
       const activeBike = activeVehicleId === 'bike-marcus' ? fleet.marcusBike : fleet.camBike;
       const activeMode = getActiveCameraMode();
       const occupantOf = (id: FleetVehicleId) => {
+        if (kane.occupiedVehicleId === id && kane.inVehicle) return kane.name;
         const found = roster.find((r) => r.occupiedVehicleId === id && r.inVehicle);
         return found ? found.name : null;
       };
@@ -3019,6 +3211,7 @@ export function createRealityLabSystem(): RealityLabSystem {
         { id: 'bike-cam', label: FLEET_SPAWNS['bike-cam'].label, owner: 'cam', kind: 'dirtbike', damagePct: 0, occupiedBy: occupantOf('bike-cam') },
         { id: 'car-marcus', label: FLEET_SPAWNS['car-marcus'].label, owner: 'marcus', kind: 'car', damagePct: fleet.marcusCar.damage.totalDamagePct, occupiedBy: occupantOf('car-marcus') },
         { id: 'bike-marcus', label: FLEET_SPAWNS['bike-marcus'].label, owner: 'marcus', kind: 'dirtbike', damagePct: 0, occupiedBy: occupantOf('bike-marcus') },
+        { id: 'car-kane', label: FLEET_SPAWNS['car-kane'].label, owner: 'kane', kind: 'suv', damagePct: kaneSuv.damage.totalDamagePct, occupiedBy: occupantOf('car-kane') },
       ];
 
       return {
@@ -3032,6 +3225,15 @@ export function createRealityLabSystem(): RealityLabSystem {
         lightingPreset,
         tuning: { ...tuning },
         showTelemetry,
+        regionId: region.id,
+        regionName: region.name,
+        regionTagline: region.tagline,
+        streamSummary: connectedWorld.getStreamSummary(),
+        bodyguardState: bodyguardRt.aiState,
+        bodyguardStatus: kane.statusText,
+        bikeGear: activeBike.gear,
+        bikeRpm: Math.round(activeBike.rpm),
+        bikeManualMode: activeBike.manualMode,
         warhawk: {
           speedKmh: Math.round(warhawk.speedAbs * 3.6),
           rpm: Math.round(warhawk.rpm),
@@ -3045,6 +3247,8 @@ export function createRealityLabSystem(): RealityLabSystem {
           damagePct: Math.round(warhawk.damagePct),
           turretAmmo: warhawk.turretAmmo,
           turretReloading: warhawk.turretReloadTimer > 0,
+          turretSpinUp: Number(warhawk.turretSpinUp.toFixed(2)),
+          turretBarrelHeat: Number(warhawk.turretBarrelHeat.toFixed(2)),
           inGunnerSeat: inWarhawkGunnerSeat,
           passengerDoorOpen: warhawk.passengerDoorAngle > 0.2,
           crew: {
@@ -3095,6 +3299,9 @@ export function createRealityLabSystem(): RealityLabSystem {
         attachedVehicleRoot.remove(vx01DamageOverlay.group);
         attachedVehicleRoot = null;
       }
+      connectedWorld.dispose();
+      brassCasings.dispose();
+      kaneRig.dispose();
       warhawkRig.dispose();
       trackDecals.dispose();
       charRigs.forEach((r) => r.dispose());

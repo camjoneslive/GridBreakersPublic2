@@ -781,28 +781,34 @@ export class VehicleAudio {
     const isBike = params.profile === 'dirtbike';
     const isWarhawk = params.profile === 'warhawk';
     const coreFreq = isBike
-      ? 52 + Math.pow(rpmNorm, 1.05) * 195
+      ? 38 + Math.pow(rpmNorm, 0.96) * 142
       : isWarhawk
         ? 26 + Math.pow(rpmNorm, 1.03) * 124
         : 34 + Math.pow(rpmNorm, 1.04) * 156;
 
     let shiftGainMult = 1.0;
     if (params.shiftTimer > 0 && params.shiftDir === 1) {
-      shiftGainMult = 0.48;
+      shiftGainMult = isBike ? 0.36 : 0.48;
       if (params.induction === 'turbo' && this.lastShiftTimer === 0 && boostNorm > 0.22) {
         this.triggerBlowOffValve(boostNorm);
       }
+      if (isBike && this.lastShiftTimer === 0) {
+        this.playBikeShiftBark();
+      }
+    } else if (isBike && throttle < 0.08 && params.speedAbs > 4) {
+      // Audible 4-stroke engine braking thump on throttle off
+      shiftGainMult = 0.78 + Math.sin(t * 28) * 0.08;
     }
     this.lastShiftTimer = params.shiftTimer;
 
-    this.subOsc.frequency.setTargetAtTime(coreFreq * 0.5, t, 0.025);
-    this.combOscA.frequency.setTargetAtTime(coreFreq, t, 0.022);
-    this.combOscB.frequency.setTargetAtTime(coreFreq * (isBike ? 2.0 : isWarhawk ? 1.33 : 1.498), t, 0.022);
-    this.combOscC.frequency.setTargetAtTime(coreFreq * (isBike ? 3.01 : 2.005), t, 0.022);
-    this.harmOsc.frequency.setTargetAtTime(coreFreq * (isBike ? 4.5 : 3.98), t, 0.022);
+    this.subOsc.frequency.setTargetAtTime(coreFreq * (isBike ? 0.72 : 0.5), t, 0.024);
+    this.combOscA.frequency.setTargetAtTime(coreFreq, t, 0.020);
+    this.combOscB.frequency.setTargetAtTime(coreFreq * (isBike ? 1.505 : isWarhawk ? 1.33 : 1.498), t, 0.020);
+    this.combOscC.frequency.setTargetAtTime(coreFreq * (isBike ? 2.52 : 2.005), t, 0.020);
+    this.harmOsc.frequency.setTargetAtTime(coreFreq * (isBike ? 3.85 : 3.98), t, 0.020);
 
-    this.lopeLfo.frequency.setTargetAtTime(isWarhawk ? 5.6 + rpmNorm * 6 : isBike ? 11 + rpmNorm * 14 : 7.2 + rpmNorm * 8, t, 0.06);
-    this.lopeDepth.gain.setTargetAtTime((isWarhawk ? 0.16 : 0.10) * Math.max(0, 1 - rpmNorm * 3.4) + 0.015, t, 0.05);
+    this.lopeLfo.frequency.setTargetAtTime(isWarhawk ? 5.6 + rpmNorm * 6 : isBike ? 8.5 + rpmNorm * 18 : 7.2 + rpmNorm * 8, t, 0.06);
+    this.lopeDepth.gain.setTargetAtTime((isWarhawk ? 0.16 : isBike ? 0.20 : 0.10) * Math.max(0, 1 - rpmNorm * 2.4) + (isBike ? 0.04 : 0.015), t, 0.05);
 
     // Subtle interior/exterior acoustic filtering based on camera mode
     const camFilterMult =
@@ -895,26 +901,71 @@ export class VehicleAudio {
     }
   }
 
-  /** Punchy rotary turret cannon round — low thump + metallic snap */
-  public playTurretShot(): void {
+  private playBikeShiftBark(): void {
     if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(165 + Math.random() * 28, t);
-    osc.frequency.exponentialRampToValueAtTime(46, t + 0.065);
+    osc.frequency.setValueAtTime(145, t);
+    osc.frequency.exponentialRampToValueAtTime(68, t + 0.075);
+    g.gain.setValueAtTime(0.11, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(1350, t);
-    lp.frequency.exponentialRampToValueAtTime(320, t + 0.07);
-    g.gain.setValueAtTime(0.26, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.075);
+    lp.frequency.setValueAtTime(620, t);
     osc.connect(lp);
     lp.connect(g);
     g.connect(this.masterGain);
     osc.start(t);
-    osc.stop(t + 0.08);
+    osc.stop(t + 0.09);
+  }
+
+  /** Punchy rotary Gatling cannon blast + motor whir harmonic + brass casing clink */
+  public playTurretShot(spinUp = 1.0): void {
+    if (!this.initialized || !this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(138 + spinUp * 42 + Math.random() * 24, t);
+    osc.frequency.exponentialRampToValueAtTime(38, t + 0.068);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1180 + spinUp * 540, t);
+    lp.frequency.exponentialRampToValueAtTime(280, t + 0.072);
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.078);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.082);
+
+    // Rotary electric drive motor whir + subtle spent brass clink
+    const motor = this.ctx.createOscillator();
+    const mg = this.ctx.createGain();
+    motor.type = 'triangle';
+    motor.frequency.setValueAtTime(240 + spinUp * 420, t);
+    mg.gain.setValueAtTime(0.04 + spinUp * 0.03, t);
+    mg.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    motor.connect(mg);
+    mg.connect(this.masterGain);
+    motor.start(t);
+    motor.stop(t + 0.095);
+
+    if (Math.random() < 0.45) {
+      const clink = this.ctx.createOscillator();
+      const cg = this.ctx.createGain();
+      clink.type = 'sine';
+      clink.frequency.setValueAtTime(3400 + Math.random() * 900, t + 0.16);
+      cg.gain.setValueAtTime(0.018, t + 0.16);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.21);
+      clink.connect(cg);
+      cg.connect(this.masterGain);
+      clink.start(t + 0.16);
+      clink.stop(t + 0.22);
+    }
   }
 
   /** Subtle mechanical door latch / clunk for staged passenger entry/exit */

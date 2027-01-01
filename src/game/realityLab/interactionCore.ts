@@ -161,7 +161,7 @@ export function stepFacilityInteractions(
 
 export interface FleetPromptCandidate {
   id: FleetVehicleId | 'vx01' | 'bike-player';
-  kind: 'car' | 'dirtbike' | 'warhawk';
+  kind: 'car' | 'dirtbike' | 'warhawk' | 'suv';
   label: string;
   x: number;
   z: number;
@@ -196,7 +196,9 @@ export function findNearestInteraction(
             ? "Exit Marcus's GT (E)"
             : activeVehicleId === 'warhawk'
               ? 'Exit Warhawk (E)'
-              : 'Exit VX-01 (E)';
+              : activeVehicleId === 'car-kane'
+                ? 'Exit Interceptor SUV (E)'
+                : 'Exit VX-01 (E)';
     return {
       kind: 'vehicle',
       id: activeVehicleId,
