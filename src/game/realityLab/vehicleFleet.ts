@@ -28,6 +28,9 @@ export interface SimpleCarState {
   pitch: number;
   roll: number;
   braking: boolean;
+  parked: boolean;
+  controller: 'none' | 'player' | 'ai';
+  wheelRadius: number;
   damage: VehicleDamageState;
 }
 
@@ -132,6 +135,9 @@ export function createMarcusCar(): SimpleCarState {
     pitch: 0,
     roll: 0,
     braking: false,
+    parked: true,
+    controller: 'none',
+    wheelRadius: 0.34,
     damage: createVehicleDamageState(),
   };
 }
@@ -179,6 +185,9 @@ export function resetLabVehicleFleet(fleet: LabVehicleFleet, camCar: VehicleStat
   fleet.marcusCar.pitch = 0;
   fleet.marcusCar.roll = 0;
   fleet.marcusCar.braking = false;
+  fleet.marcusCar.parked = true;
+  fleet.marcusCar.controller = 'none';
+  fleet.marcusCar.wheelSpin = 0;
   resetVehicleDamageState(fleet.marcusCar.damage);
 }
 

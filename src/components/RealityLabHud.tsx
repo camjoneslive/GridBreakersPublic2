@@ -484,14 +484,50 @@ export const RealityLabHud: React.FC<RealityLabHudProps> = ({
 
           {snap.showDiagnostics && (
             <div
-              className="rounded-lg border border-sky-400/35 bg-[#080e14]/90 px-2.5 py-2 text-[10px] font-mono-num text-sky-200 space-y-0.5 max-w-[210px]"
+              className="rounded-lg border border-sky-400/35 bg-[#080e14]/92 px-2.5 py-2 text-[10px] font-mono-num text-sky-200 space-y-1 max-w-[260px]"
               data-testid="lab-diagnostics"
             >
-              <div>Collisions: {snap.metrics.collisionEvents}</div>
-              <div>Peak Impact: {snap.metrics.maxImpactMs.toFixed(1)} m/s</div>
-              <div>Failures: {snap.metrics.structuralFailures}</div>
-              <div>Active Debris: {snap.metrics.activeDebris}</div>
-              <div>Replay Buffer: {snap.replayFrames} fr</div>
+              <div className="flex items-center justify-between text-[9px] uppercase tracking-wider text-sky-300 font-semibold border-b border-white/10 pb-0.5">
+                <span>Sim Diagnostics</span>
+                <span>{snap.diagnostics.timeScale}x · {snap.diagnostics.physicsStepMs.toFixed(2)}ms</span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
+                <div>SimT: {snap.diagnostics.simTime.toFixed(1)}s</div>
+                <div>Steps: {snap.diagnostics.substepsLastTick}</div>
+                <div>Events: {snap.diagnostics.totalEvents}</div>
+                <div>Peak: {snap.metrics.maxImpactMs.toFixed(1)} m/s</div>
+                <div>Failures: {snap.metrics.structuralFailures}</div>
+                <div>Replay: {snap.replayFrames} fr</div>
+              </div>
+              <div className="border-t border-white/10 pt-1 space-y-0.5">
+                <div className="text-[9px] uppercase text-slate-400">Vehicles (Owner / Park)</div>
+                {snap.diagnostics.vehicleRows.map((v) => (
+                  <div key={v.id} className="flex justify-between text-[9px] text-slate-200">
+                    <span>{v.label}</span>
+                    <span className={v.parked ? 'text-slate-400' : 'text-emerald-300'}>
+                      {v.owner}{v.parked ? '·P' : `·${v.speedKmh}kmh`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {snap.diagnostics.crashHistory.length > 0 && (
+                <div className="border-t border-white/10 pt-1 space-y-0.5">
+                  <div className="text-[9px] uppercase text-amber-300">THE WALL Runs</div>
+                  {snap.diagnostics.crashHistory.slice(0, 3).map((r) => (
+                    <div key={r.id} className="text-[9px] text-amber-100 truncate">
+                      {r.vehicleLabel}: {r.speedKmh}km/h · {r.impactEnergyKj}kJ · {r.damagePct}%
+                    </div>
+                  ))}
+                </div>
+              )}
+              {snap.diagnostics.recentEventLabels.length > 0 && (
+                <div className="border-t border-white/10 pt-1 space-y-0.5">
+                  <div className="text-[9px] uppercase text-slate-400">Event Trace</div>
+                  {snap.diagnostics.recentEventLabels.slice(-3).map((lbl, idx) => (
+                    <div key={idx} className="text-[9px] text-sky-100/80 truncate">{lbl}</div>
+                  ))}
+                </div>
+              )}
               {snap.metrics.stabilityWarning && (
                 <div className="text-amber-300 font-semibold">⚠ High load / dmg</div>
               )}

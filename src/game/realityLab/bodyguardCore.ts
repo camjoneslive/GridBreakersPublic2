@@ -32,6 +32,9 @@ export interface CompanionSuvState {
   pitch: number;
   roll: number;
   braking: boolean;
+  parked: boolean;
+  controller: 'none' | 'player' | 'ai';
+  wheelRadius: number;
   damage: VehicleDamageState;
 }
 
@@ -70,6 +73,9 @@ export function createCompanionSuv(): CompanionSuvState {
     pitch: 0,
     roll: 0,
     braking: false,
+    parked: true,
+    controller: 'none',
+    wheelRadius: 0.43,
     damage: createVehicleDamageState(),
   };
 }
@@ -90,6 +96,8 @@ export function resetCompanionSuv(suv: CompanionSuvState): void {
   suv.pitch = 0;
   suv.roll = 0;
   suv.braking = false;
+  suv.parked = true;
+  suv.controller = 'none';
   resetVehicleDamageState(suv.damage);
 }
 
@@ -327,7 +335,9 @@ export function stepBodyguardAi(
     suv.wheelSpin += (suv.speed / 0.43) * safeDt;
     if (terr.inWater) suv.speed *= Math.max(0.85, 1 - safeDt * 1.4);
 
-    // Sync Kane into SUV driver seat
+    // Sync Kane into SUV driver seat with authoritative AI ownership
+    suv.controller = 'ai';
+    suv.parked = !wantDrive && suv.speedAbs < 0.05;
     const seat = getSuvSeatWorld(suv, 'driver');
     kane.x = seat.x;
     kane.y = seat.y;
@@ -340,13 +350,18 @@ export function stepBodyguardAi(
     moveTargetX = suv.x;
     moveTargetZ = suv.z;
   } else {
-    // Decelerate parked SUV smoothly
-    suv.speed *= Math.max(0, 1 - safeDt * 7.5);
-    if (Math.abs(suv.speed) < 0.2) suv.speed = 0;
+    // Decelerate parked SUV smoothly with zero wheel spin once stopped
+    suv.speed *= Math.max(0, 1 - safeDt * 8.5);
+    if (Math.abs(suv.speed) < 0.12) suv.speed = 0;
     suv.speedAbs = Math.abs(suv.speed);
-    suv.braking = suv.speed > 0.3;
+    suv.braking = suv.speedAbs > 0.25;
     suv.vx = Math.cos(suv.heading) * suv.speed;
     suv.vz = Math.sin(suv.heading) * suv.speed;
+    suv.controller = 'none';
+    suv.parked = true;
+    if (suv.speedAbs > 0.02) {
+      suv.wheelSpin += (suv.speed / suv.wheelRadius) * safeDt;
+    }
 
     kane.inVehicle = false;
     kane.occupiedVehicleId = null;

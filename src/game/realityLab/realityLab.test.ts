@@ -91,6 +91,15 @@ import {
   SHARED_VEHICLE_SPECS,
   stepSpringDamper,
 } from './vehicleDynamics';
+import {
+  advanceFixedStepClock,
+  classifyPerformanceTier,
+  createFixedStepClock,
+  EngineeringHistoryLog,
+  SimulationEventBus,
+  triggerSlowMoPulse,
+  VehicleControllerRegistry,
+} from './simulationCore';
 import { SurfaceType, VehicleState } from '../types';
 
 function makeVehicleState(overrides: Partial<VehicleState> = {}): VehicleState {
@@ -395,9 +404,12 @@ describe('Dirt Bike Core', () => {
     assert.ok(bike.heading > startHeading + 0.3, 'steering + lean turns the bike');
     assert.ok(bike.leanAngle > 0.25, 'positive lean banks chassis right');
 
-    // Reset and test low-speed tip-over + automatic recovery
+    // Reset and test low-speed tip-over + automatic recovery (with active rider unparked)
     resetDirtBike(bike, 0, 0, 0);
     assert.equal(bike.speed, 0);
+    assert.equal(bike.parked, true);
+    bike.parked = false;
+    bike.controller = 'player';
     let tipped = false;
     for (let i = 0; i < 30; i++) {
       const ev = stepDirtBikePhysics(bike, { throttle: 0, brake: 0, steer: 0, lean: 1 }, 0.05);
@@ -639,6 +651,8 @@ describe('Connected 5-Region Open World', () => {
 describe('6-Speed Dirt Bike Physics & Transmission', () => {
   it('progresses through gears under throttle, supports manual shifts, engine braking, and wheelies', () => {
     const bike = createDirtBike('bike-cam', 'cam', 0, -55, 0);
+    bike.parked = false;
+    bike.controller = 'player';
     for (let i = 0; i < 220; i++) {
       stepDirtBikePhysics(bike, { throttle: 1, brake: 0, steer: 0, lean: 0, riderWeight: 0 }, 0.04);
     }
@@ -752,6 +766,104 @@ describe('Shared Vehicle Dynamics & Universal Cameras', () => {
     assert.ok(spring.value > 0 && spring.velocity > 0);
   });
 });
+
+describe('Shared Simulation Backbone & Parked-Vehicle Regressions', () => {
+  it('keeps fixed-step clock bounded, slow-mo coherent, events deduplicated, and ownership exclusive', () => {
+    const clock = createFixedStepClock(1 / 60, 4);
+    const stepsDrop = advanceFixedStepClock(clock, 0.5); // extreme lag spike clamped
+    assert.ok(stepsDrop >= 1 && stepsDrop <= 4);
+
+    triggerSlowMoPulse(clock, 0.25, 1.0);
+    assert.equal(clock.timeScale, 0.25);
+    for (let i = 0; i < 22; i++) {
+      advanceFixedStepClock(clock, 0.05);
+    }
+    assert.equal(clock.timeScale, 1.0, 'slow-mo pulse cleanly restores normal time');
+
+    const bus = new SimulationEventBus();
+    const first = bus.publish({
+      type: 'impact',
+      participantA: 'car-cam',
+      participantB: 'THE WALL',
+      contactX: 94, contactY: 1, contactZ: -73,
+      normalX: -1, normalY: 0, normalZ: 0,
+      relativeSpeed: 28,
+      impulseEstimate: 42560,
+      energyJoules: 595840,
+      materialA: 'steel',
+      materialB: 'steel',
+      time: 1.0,
+    });
+    const dup = bus.publish({
+      type: 'impact',
+      participantA: 'car-cam',
+      participantB: 'THE WALL',
+      contactX: 94, contactY: 1, contactZ: -73,
+      normalX: -1, normalY: 0, normalZ: 0,
+      relativeSpeed: 28,
+      impulseEstimate: 42560,
+      energyJoules: 595840,
+      materialA: 'steel',
+      materialB: 'steel',
+      time: 1.02,
+    });
+    assert.equal(first, true);
+    assert.equal(dup, false, 'duplicate event inside dedupe window suppressed');
+
+    const reg = new VehicleControllerRegistry();
+    reg.register('warhawk');
+    reg.register('bike-cam');
+    reg.assign('warhawk', 'player', 'cam');
+    reg.assign('bike-cam', 'player', 'cam');
+    assert.equal(reg.get('warhawk').owner, 'none', 'driver cannot simultaneously control two vehicles');
+    assert.equal(reg.get('warhawk').parked, true);
+    assert.equal(reg.get('bike-cam').owner, 'player');
+
+    const history = new EngineeringHistoryLog();
+    for (let i = 0; i < 30; i++) {
+      history.record({ facility: 'THE WALL', vehicleId: 'car-cam', vehicleLabel: 'VX-01', speedKmh: 90 + i, massKg: 1520, impactEnergyKj: 475, damagePct: 40, timeSec: i });
+    }
+    assert.equal(history.list(100).length, 24, 'history log stays strictly bounded');
+    assert.equal(classifyPerformanceTier(50), 'near');
+    assert.equal(classifyPerformanceTier(160), 'region');
+    assert.equal(classifyPerformanceTier(310), 'distant');
+  });
+
+  it('keeps unoccupied dirt bikes completely stationary with zero reverse drift or wheel spin', () => {
+    const bike = createDirtBike('bike-cam', 'cam', 1.4, -0.6, -Math.PI * 0.5);
+    const startX = bike.x;
+    const startZ = bike.z;
+    for (let i = 0; i < 100; i++) {
+      stepDirtBikePhysics(bike, { throttle: 0, brake: 0.35, steer: 0, lean: 0, parked: true }, 0.05);
+    }
+    assert.equal(bike.x, startX, 'parked bike X never drifts or reverses');
+    assert.equal(bike.z, startZ, 'parked bike Z never drifts or reverses');
+    assert.equal(bike.speed, 0);
+    assert.equal(bike.wheelSpin, 0, 'parked bike wheelSpin remains frozen at 0');
+  });
+
+  it('uses exact 0.43m wheel radius on Kane SUV and keeps parked SUV wheels frozen', () => {
+    const kane = createInitialRoster()[3];
+    kane.id = 'npc-bodyguard';
+    const suv = createCompanionSuv();
+    assert.equal(suv.wheelRadius, 0.43);
+    assert.equal(suv.parked, true);
+    const rt = createBodyguardRuntime();
+    for (let i = 0; i < 60; i++) {
+      stepBodyguardAi(rt, kane, suv, {
+        playerInVehicle: false,
+        playerControllingKaneSuv: false,
+        playerX: 0,
+        playerZ: 0,
+        playerHeading: 0,
+        playerSpeedAbs: 0,
+      }, 0.05);
+    }
+    assert.equal(suv.speedAbs, 0);
+    assert.equal(suv.wheelSpin, 0, 'parked SUV wheels stay completely still');
+  });
+});
+
 
 
 

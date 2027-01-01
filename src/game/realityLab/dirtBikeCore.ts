@@ -7,6 +7,7 @@ export interface DirtBikeInput {
   lean: number; // -1 (lean left) .. +1 (lean right)
   riderWeight?: number; // -1 (shift back / wheelie) .. +1 (tuck forward)
   manualShift?: -1 | 0 | 1;
+  parked?: boolean;
 }
 
 export interface DirtBikeState {
@@ -49,6 +50,8 @@ export interface DirtBikeState {
   manualMode: boolean;
   slipRatio: number;
   braking: boolean;
+  parked: boolean;
+  controller: 'none' | 'player' | 'ai';
 }
 
 // 6-speed close-ratio 450/650cc rally-motocross gearing (top speed ~46 m/s = ~166 km/h!)
@@ -105,6 +108,8 @@ export function createDirtBike(
     manualMode: false,
     slipRatio: 0,
     braking: false,
+    parked: true,
+    controller: 'none',
   };
 }
 
@@ -148,6 +153,8 @@ export function resetDirtBike(
   bike.shiftDir = 0;
   bike.slipRatio = 0;
   bike.braking = false;
+  bike.parked = true;
+  bike.controller = 'none';
 }
 
 /**
@@ -182,6 +189,51 @@ export function stepDirtBikePhysics(
   const terr = sampleConnectedWorldTerrain(bike.x, bike.z);
   bike.surfaceLabel = terr.spec.label;
   bike.inWater = terr.inWater;
+
+  // Explicit parked hold state: unoccupied motorcycles NEVER accelerate, reverse, lean, or spin wheels!
+  const isParkedHold = Boolean(input.parked) || (bike.parked && throttle <= 0.001 && brake <= 0.001 && Math.abs(steerIn) <= 0.001);
+  if (isParkedHold) {
+    bike.throttleApplied = 0;
+    bike.engineBraking = false;
+    bike.braking = false;
+    bike.steerAngle *= Math.pow(0.08, safeDt);
+    bike.leanAngle *= Math.pow(0.08, safeDt);
+    bike.leanVel = 0;
+    bike.pitch *= Math.pow(0.12, safeDt);
+    bike.pitchVel = 0;
+    bike.wheelieAngle *= Math.pow(0.1, safeDt);
+    bike.slipRatio = 0;
+    bike.rpm += (BIKE_IDLE_RPM - bike.rpm) * Math.min(1, safeDt * 10);
+    if (bike.grounded) {
+      bike.vx *= Math.pow(0.04, safeDt);
+      bike.vz *= Math.pow(0.04, safeDt);
+      if (Math.hypot(bike.vx, bike.vz) < 0.04) {
+        bike.vx = 0;
+        bike.vz = 0;
+        bike.speed = 0;
+        bike.speedAbs = 0;
+      } else {
+        const cH = Math.cos(bike.heading);
+        const sH = Math.sin(bike.heading);
+        bike.speed = bike.vx * cH + bike.vz * sH;
+        bike.speedAbs = Math.hypot(bike.vx, bike.vz);
+        bike.x += bike.vx * safeDt;
+        bike.z += bike.vz * safeDt;
+        bike.wheelSpin += (bike.speed / 0.33) * safeDt;
+      }
+      bike.y = sampleConnectedWorldTerrain(bike.x, bike.z).y;
+      bike.vy = 0;
+    } else {
+      bike.vy -= 17.8 * safeDt;
+      bike.y += bike.vy * safeDt;
+      if (bike.y <= terr.y) {
+        bike.y = terr.y;
+        bike.vy = 0;
+        bike.grounded = true;
+      }
+    }
+    return { landedHard, tippedOver, shifted };
+  }
 
   // Tipped-over settling & smooth upright recovery
   if (bike.fallen) {
@@ -296,11 +348,14 @@ export function stepDirtBikePhysics(
     }
 
     if (brake > 0.01) {
-      if (fwdSpeed > 0.65) {
+      if (fwdSpeed > 0.35) {
         longAccel -= brake * 24.5 * Math.min(1.15, grip);
         bike.braking = true;
-      } else {
+      } else if (!bike.parked) {
         longAccel -= brake * 6.5 * grip;
+      } else {
+        fwdSpeed = 0;
+        bike.braking = true;
       }
     }
 

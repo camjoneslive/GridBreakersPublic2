@@ -1,0 +1,332 @@
+GRIDBREAKER — MASTER CONNECTED WORLD & SIMULATION INTEGRATION PROMPT
+Build • Connect • Test • Perfect
+
+ROLE
+Act as the lead game-engine, simulation, gameplay, graphics, audio, and performance engineering team for GRIDBREAKER. Work directly in the existing repository. Your job is to turn the current project into one coherent, connected open-world sandbox with shared simulation technology—not a collection of disconnected demos.
+
+PRIMARY OBJECTIVE
+Integrate and connect the systems discussed below while preserving all working features and the strongest existing implementations, especially the GRIDBREAKER WARHAWK vehicle systems. Establish a dependable shared simulation backbone, connect the existing modes and systems through it, fix known regressions, and create a stable foundation that can be perfected subsystem by subsystem afterward.
+
+This is an integration and foundation milestone, not permission to fake unfinished technology or replace the project with a new prototype. Implement the strongest practical version supported by the current architecture and hardware. Where a sophisticated solver is not yet feasible, create a clearly defined, testable interface and a credible first implementation—not a misleading visual-only imitation.
+
+NON-NEGOTIABLE WORKING RULES
+1. Inspect the complete current project before editing. Identify the actual app entry points, simulation loop, world/scene architecture, vehicle implementations, rendering rigs, controls, audio, AI, tests, dependencies, and current Git state where available.
+2. Treat the current repository as the source of truth. Do not assume old descriptions match the latest code. Verify what exists.
+3. Preserve working systems and visual improvements. Do not rewrite stable subsystems merely to make integration easier.
+4. Do not delete, stub out, bypass, or downgrade existing features to make a build pass.
+5. Do not add a large physics dependency or replace the current physics stack without first evaluating compatibility, bundle size, mobile performance, and migration risk. Prefer extending existing foundations. If a new dependency is truly necessary, explain why and isolate it behind an adapter.
+6. Use shared foundations with specialized solvers. Do not force cars, motorcycles, humans, water, and buildings into one inappropriate physics model.
+7. Make changes incrementally, in coherent groups. After each group, run the relevant tests and build checks before proceeding.
+8. Do not claim a feature works unless it is implemented and verified. Clearly distinguish implemented, partially implemented, scaffolded, and not yet implemented.
+9. Avoid speculative giant rewrites. Prefer small, reusable, testable modules with clear ownership and interfaces.
+10. Keep the project runnable throughout the work. If a change creates a regression, fix it before adding more features.
+11. Optimize for the actual target: mobile browser/device performance as well as desktop. The current project is regularly tested on an Android phone, so touch usability, memory, thermal load, frame pacing, and browser compatibility matter.
+12. Do not invent successful test results, runtime observations, screenshots, or Git operations. Report the actual command output and limitations.
+
+PHASE 0 — REPOSITORY AUDIT AND SAFETY BASELINE
+Before implementation:
+- Map the current architecture and identify duplicated or disconnected systems.
+- Trace the actual runtime path from input to gameplay state, physics, AI, world updates, rendering, animation, audio, HUD, and persistence.
+- Identify the authoritative update owner for each vehicle and NPC. Find duplicate updates, stale state, inconsistent units, coordinate-space mistakes, and competing controllers.
+- Inspect the existing WARHAWK code and determine exactly which features are mature and reusable.
+- Inspect the current car, dirt bike, bodyguard SUV, NPC, collision, ragdoll, water, destruction, and world implementations.
+- Establish baseline build, TypeScript/lint, unit-test, and available runtime checks.
+- Record existing failures before changing code so pre-existing issues are not misattributed.
+- Create or update a concise architecture note describing system ownership, update order, event flow, and extension points.
+
+If a build or test command fails before changes, record the exact failure and continue only where safe. Do not hide baseline failures.
+
+PHASE 1 — SHARED SIMULATION BACKBONE
+Create or consolidate a small, explicit shared foundation that lets all systems communicate.
+
+A. Shared world services
+- Consistent world coordinates, units, gravity conventions, time step, and simulation time.
+- A stable fixed-step physics update with an accumulator and bounded catch-up/substeps. Rendering may interpolate between physics states.
+- A clear update order for input, vehicle physics, character physics, collision/impact collection, structural damage, water interactions, AI decisions, animation, audio, and rendering.
+- Spatial queries/partitioning for nearby entities, collision candidates, visibility, and simulation detail.
+- Entity identity and lifecycle management so spawned, despawned, mounted, dismounted, damaged, and reset entities cannot leave stale references or controllers behind.
+- Event-driven communication for impacts, collisions, material changes, damage, water entry/exit, vehicle state changes, NPC threats, destruction, and repairs.
+- A shared material definition system containing physical properties such as density/mass, friction, restitution, hardness/strength, damping, deformation response, break thresholds, sound response, and visual properties where relevant.
+- A shared collision/impact event format containing participants, contact location, normal/direction, relative velocity, impulse/energy estimate, material pair, and time. Use consistent units and guard against duplicate event dispatch.
+- Shared telemetry and diagnostics for forces, velocities, contacts, suspension, damage, structural integrity, water interactions, AI state, performance, and event traces.
+
+B. Shared does not mean identical
+Create stable interfaces and adapters for specialized systems:
+- Vehicle dynamics and vehicle damage.
+- Human locomotion, skeletal animation, and ragdolls.
+- Building and environmental structural destruction.
+- Water flow, buoyancy, and splash effects.
+- NPC perception, navigation, and decision-making.
+- Audio, camera, replay, and visual effects.
+
+A collision or interaction should publish one coherent event. The relevant solvers should react to it and report results back without each independently inventing conflicting collision or damage state.
+
+C. Performance tiers
+- Near player: detailed physics, AI, interactions, effects, and persistent damage.
+- Nearby region: reduced update frequency and detail while preserving important behavior and state.
+- Distant world: lightweight causal simulation, summaries, and event-based progression.
+- Use object pooling, instancing, LOD, culling, and spatial streaming where appropriate.
+- Never run expensive soft-body, fluid, or structural calculations over the entire world continuously.
+- Keep physics stable at a fixed time step even when rendering frame rate changes.
+
+PHASE 2 — ONE CONNECTED GRIDBREAKER WORLD
+Connect the existing experiences into one continuous landmass and world. Avoid disconnected demo islands or unnecessary teleportation/loading boundaries.
+
+World regions:
+1. VELOCITY DISTRICT — a detailed city with downtown, neighborhoods, roads, highways, bridges, tunnels, parking structures, industrial areas, traffic, pedestrians, and driving/racing routes.
+2. REALITY LAB — a dedicated engineering and testing district with crash facilities, THE WALL, suspension/handling courses, material tests, water tests, destruction structures, and human-physics experiments.
+3. STUNT ZONE — extreme ramps, loops, corkscrews, spirals, elevated tracks, jumps, motorcycle stunt routes, and challenge areas.
+4. THE OUTLANDS — mountains, forests, valleys, desert, rocky terrain, rivers, lakes, bridges, dirt trails, and abandoned facilities or settlements.
+5. GRIDBREAKER HQ — central garage/showroom, vehicle selection and customization, control room, event boards, and vehicle displays.
+
+Connect regions naturally using roads, highways, bridges, tunnels, trails, and visible transitions. Maintain one shared world clock, weather/environment state, material system, physics conventions, traffic/NPC simulation, audio, camera, and event system. Use streaming and LOD rather than loading the entire high-detail world at once. Preserve current working world content and expand it coherently; do not replace it with empty placeholder terrain.
+
+PHASE 3 — UNIVERSAL VEHICLE ENGINEERING
+Make WARHAWK the engineering benchmark for quality, but do not copy its four-wheel behavior blindly into other vehicle types.
+
+Build reusable vehicle foundations for:
+- Ground contact and wheel/terrain sampling.
+- Suspension spring/damper calculations.
+- Tire/ground friction, grip, slip, rolling resistance, and surface response.
+- Chassis mass, balance, weight transfer, pitch, roll, and yaw response.
+- Steering, braking, throttle, drivetrain, and traction.
+- Collision response, component damage, recovery, and reset.
+- Simulation-driven engine, tire, suspension, impact, and environment audio.
+- Camera response and vehicle telemetry.
+
+Preserve specialized tuning:
+- Cars: low center of gravity, stable high-speed handling, appropriate suspension travel, steering precision, braking, and drivetrain behavior.
+- Motorcycles: exactly two wheel contact points; front fork and rear swingarm suspension; rider mass and body position; lean, countersteering, steering geometry, tire grip, and airborne behavior. Never use a four-wheel vehicle model as the bike solver.
+- WARHAWK: preserve its existing distinctive four-wheel terrain sampling, suspension, off-road handling, turbo/engine behavior, turret, recoil, and other proven features.
+- Bodyguard interceptor SUV: robust road/off-road suspension, stable following behavior, and the same shared vehicle foundations as appropriate.
+- Other future vehicles: use the same shared interfaces with their own physical configuration.
+
+Actually route each vehicle through the shared foundations. A common config object or helper function alone does not count as integration. Verify the active runtime path and ensure each vehicle's contact, suspension, force, and damage calculations are truly connected.
+
+Known vehicle issues to investigate and fix:
+A. Bodyguard vehicle tires randomly spin in circles.
+- Trace wheel visual transforms, physics wheel angular velocity, local versus world axes, update ownership, hierarchy, sign conventions, and any duplicate animation update.
+- Derive wheel spin from actual wheel angular velocity or traveled distance divided by wheel radius, with correct forward/reverse direction.
+- Parked wheels must remain still. Steering must not be confused with rolling rotation. Airborne behavior must be physically coherent.
+- Use one authoritative wheel-spin source for player and AI vehicles.
+
+B. Empty motorcycles spawn and immediately drive away.
+- Ensure every newly spawned unoccupied vehicle has zero initial velocity, zero throttle, zero steering, and no stale input.
+- Apply a parking/hold state until a player or explicitly assigned AI driver takes control.
+- Do not attach an AI controller to an empty vehicle unless explicitly requested.
+- Clear throttle, brake, steering, and controller ownership on dismount/reset.
+- Test empty car, bike, SUV, and WARHAWK spawning; entering/exiting; unattended idle; and multiple simultaneous vehicles.
+
+C. Shared suspension verification.
+- Confirm every vehicle uses the correct live suspension path.
+- Prevent duplicate spring integration or visual-only suspension movement.
+- Keep visual wheel travel aligned with physical contact and suspension state.
+- Add an optional diagnostics mode showing contact points, suspension compression/rebound, spring/damper response, tire slip, chassis roll/pitch, and force direction.
+
+PHASE 4 — VEHICLE ROSTER, CONTROLS, CAMERAS, AND AUDIO
+Preserve and connect the established vehicle roster:
+1. Cam's car.
+2. Marcus's car.
+3. Cam's dirt bike.
+4. Marcus's dirt bike.
+5. GRIDBREAKER WARHAWK — three-person, rugged off-road buggy with turret.
+6. Kane's bodyguard interceptor SUV.
+
+Controls:
+- Maintain intuitive mobile touch controls and responsive desktop controls.
+- Cars: progressive throttle and brake, steering, handbrake, and any existing transmission controls.
+- Dirt bike: right thumb up/down for progressive throttle/brake; left thumb left/right for steering with synchronized bike lean; left thumb up/down for rider body position forward/back. Smooth interpolation and return-to-center; optional manual shifting.
+- Make control zones large enough and comfortable on a phone without obstructing the view. Avoid accidental touch conflicts and stuck inputs.
+- Input must be routed to the currently controlled entity only.
+
+Cameras:
+- Shared camera framework with smooth transitions and collision-aware positioning.
+- Cars and SUVs: hood, cockpit/first-person, and third-person chase.
+- Motorcycles: chase and rider/helmet-style first-person views with correct rider positioning.
+- WARHAWK: chase, cockpit, and gunner/turret view where supported.
+- Camera motion should respond appropriately to suspension, speed, impacts, and terrain without nausea, clipping, or excessive shake.
+
+Audio:
+- Simulation-driven layered vehicle audio, not one generic loop.
+- Engine RPM/load/throttle, gears, turbo/boost, clutch/shift, engine braking, exhaust, tire/surface sounds, suspension, impacts, and environment.
+- Distinct motorcycle RPM bands, shifting, engine braking, exhaust pops where appropriate, and tire/landing sounds.
+- WARHAWK turret spin-up, sustained fire, spin-down, mechanical rotation, recoil, casing ejection, muzzle effects, and impacts where supported.
+- Add footsteps, human movement, weapon handling, impacts, debris, water, and environmental ambience as systems permit.
+- Use spatial positioning, distance attenuation, and camera-aware mix where practical.
+- Avoid audio sources that multiply on every frame or survive after entity destruction/reset.
+
+PHASE 5 — BODYGUARD COMPANION AI
+Create or complete a persistent state-driven companion system for the bodyguard:
+- Follow the player's vehicle at a sensible distance and speed.
+- Navigate roads and terrain, avoid collisions, keep up, stop when appropriate, and recover if stuck.
+- Avoid ramming the player or other traffic.
+- When the player exits, the companion stops safely, exits its vehicle, and follows on foot at a protective distance.
+- Detect threats, observe surroundings, protect the player, use cover and weapons where the existing game supports it, and avoid reckless behavior.
+- When the player re-enters a vehicle, the companion regroups and returns to its vehicle before resuming follow.
+- Use explicit states such as vehicle-follow, stopping, exiting, foot-follow, threat-detected, combat/cover, regrouping, re-entry, and recovery.
+- Ensure state transitions do not create duplicate drivers, controllers, or movement forces.
+- Make AI state and target visible in diagnostics.
+
+PHASE 6 — HUMANS, SKELETONS, RAGDOLLS, AND COMBAT FOUNDATIONS
+Improve human simulation as a connected animation-plus-physics system:
+- Consistent humanoid skeleton and anatomically plausible proportions.
+- Stable rigs, hands, faces, clothing, and equipment attachment points where assets permit.
+- Natural walk, run, sprint, jump, turning, and uneven-ground foot placement.
+- Physical collision shapes for major body segments and reasonable joint limits/damping.
+- Hybrid animation and physics: animation drives normal movement; impacts produce partial physical reactions; full ragdoll is used when appropriate.
+- Ragdolls should preserve momentum, collide with vehicles and NPCs, fall/tumble naturally, interact with terrain, and recover where appropriate.
+- Blend from animation to ragdoll and back without snapping or floating.
+- Weapon handling should support plausible holding, aiming, reloading, recoil, weight, and impact reactions where existing gameplay supports it.
+- NPCs should perceive nearby entities, navigate, react, communicate, and coordinate using the shared event system.
+- Keep detailed character physics close to the player and simplify distant NPCs.
+
+PHASE 7 — SHARED DAMAGE AND DESTRUCTION TECHNOLOGY
+Create a shared material/impact/damage framework with specialized solvers for vehicles and structures.
+
+A. Vehicle damage
+- Move beyond a simple health bar or bounce animation.
+- Support deformation zones for hood, bumpers, doors, fenders, roof, pillars, and chassis where practical.
+- Material-specific behavior: metal bends/buckles/tears; glass cracks/shatters; plastic cracks/breaks; tires, wheels, and suspension can be damaged.
+- Damage should affect actual driving: alignment, steering, suspension travel, grip, braking, cooling, engine performance, and stability.
+- Support detachable components only where collision, ownership, and performance can be handled reliably.
+- Start with predictable deformation zones and component damage for most vehicles. Reserve more detailed node/beam or soft-body-style deformation for selected vehicles and controlled tests.
+- Do not claim a full BeamNG-equivalent solver unless that level of simulation is genuinely implemented and validated.
+
+B. THE WALL — cinematic crash test facility
+Build a dedicated drag strip and reinforced solid steel crash wall:
+- Long acceleration runway, start line/countdown, distance markers, speed measurement, and safe reset/repair station.
+- Properly anchored, solid, reinforced steel wall with material and collision behavior.
+- High-speed camera coverage and lighting options.
+- Drive cars, motorcycles, WARHAWK, and other supported vehicles toward the wall.
+- Trigger a cinematic sequence near impact: tracking camera, close-up angles, controlled slow motion, and return to normal time after the crash.
+- Capture deformation, glass, debris, sparks, dust/smoke, suspension movement, and component damage as supported by actual systems.
+- Multiple replay angles: front tracking, side tracking, wheel/suspension close-up, interior, impact close-up, and wide view.
+- Record speed, vehicle mass, impact angle, estimated impact energy, peak deformation, suspension response, component damage, and relevant collision events.
+- Slow motion must affect the simulation coherently, not just visual animation. Use stable collision substeps to reduce tunneling and unstable contacts.
+- Include reset/repair and repeatable comparison runs.
+
+C. Building and warfare destruction
+- Extend shared materials and impact events into a specialized structural system.
+- Buildings should be composed of meaningful structural elements: foundations, columns, beams, floors, walls, roofs, windows, and interiors where feasible.
+- Model connections/supports and approximate load transfer and failure.
+- Support material-specific fracture, pre-fractured sections, breakable connections, debris, persistent damage, and collapse where practical.
+- Interior destruction should affect doors, walls, ceilings, furniture, corridors, and navigation as supported.
+- Destroyed geometry and collision must agree. Do not leave invisible solid colliders where a breach or collapse has occurred.
+- Debris and damaged infrastructure should affect movement and NPC navigation.
+- Reuse the shared impact/material/event framework, but do not use vehicle chassis deformation logic as a building solver.
+- Keep detailed structural simulation local to the active area; use simplified states at distance.
+
+PHASE 8 — WATERFALL / AQUATICS LAB
+Create a dedicated water testing area with a ramp, elevated waterfall, and landing pool. Make it a real test facility, not just a decorative water plane.
+
+Test zones:
+1. THE WATERFALL: elevated continuous cascade, ramp and vehicle launch into the pool.
+2. DEEP POOL: immersion, buoyancy, displacement, underwater visuals, and resistance.
+3. SHALLOW CHANNEL: tire interaction, wakes, splashes, and water resistance.
+4. FLOOD ZONE: moving water/current interactions and environmental flooding where practical.
+
+Water technology should be scalable and hybrid:
+- Efficient shader-based water for broad surfaces.
+- Local flow/heightfield or equivalent methods for selected channels and cascades if feasible.
+- Particles/meshes for impact splashes, droplets, foam, spray, mist, and wakes.
+- Buoyancy, drag, immersion, and displacement for vehicles and objects where supported.
+- Water entry should create a coherent impact response; tires should produce spray/wakes; exits should show runoff/dripping; rocks should create turbulence/foam; characters should create body-driven splashes.
+- Wet surfaces should respond visually where practical.
+- Underwater camera/rendering should have a coherent transition.
+- Slow-motion/replay should capture water entry, displacement, droplets, waves, suspension movement, and runoff.
+- Do not attempt expensive full-world fluid simulation. Concentrate detailed water interactions around test zones and nearby active objects.
+
+PHASE 9 — REPLAY, TELEMETRY, AND ENGINEERING HISTORY
+Create a reusable test/replay foundation:
+- Record relevant inputs, simulation state, collision/impact events, damage changes, and key telemetry for repeatable tests.
+- Provide replay cameras and slow-motion playback where feasible.
+- Record test metadata: vehicle/configuration, surface/material, speed, impact conditions, and result measurements.
+- Make it possible to compare runs and see whether an engineering change improved or worsened behavior.
+- Build a lightweight GRIDBREAKER engineering history/log of notable crash tests, destruction experiments, water tests, vehicle performance runs, and results.
+- Avoid storing enormous raw frame histories indefinitely. Use bounded recordings, summaries, and optional saved highlights.
+- Replay should be deterministic enough for useful comparison where the architecture permits; explicitly document any nondeterministic elements.
+
+PHASE 10 — WORLD COHESION AND SHARED FEEDBACK
+Ensure systems feed each other through defined interfaces:
+- Vehicle impacts publish events consumed by vehicle damage, structural damage, debris, audio, camera, telemetry, and nearby NPC reactions.
+- Vehicle/character contact affects physical reactions, ragdolls, damage, audio, and AI perception.
+- Structural destruction changes collision, debris, navigation, visibility, and NPC decisions.
+- Water interactions affect buoyancy/drag, splashes, wetness, audio, camera effects, and telemetry.
+- Material and terrain types influence grip, movement, sound, deformation, and visual effects.
+- World time/weather influence lighting, surface conditions, ambience, and AI behavior where supported.
+- Repairs/resets update all related systems consistently and clear stale effects, contacts, controllers, and state.
+- Use one source of truth for state. Do not let rendering, audio, AI, and physics each maintain conflicting copies of critical gameplay values.
+
+PHASE 11 — TESTING AND PERFORMANCE
+Add or update focused automated tests for:
+- Fixed-step update stability and event dispatch.
+- Spawned vehicles remaining stationary when unoccupied.
+- Wheel spin direction and parked-wheel behavior.
+- Vehicle controller ownership and clean enter/exit/reset transitions.
+- Suspension/contact behavior for each vehicle class.
+- Motorcycle two-wheel behavior and rider lean.
+- WARHAWK regression protection.
+- Bodyguard follow/stop/exit/foot-follow/re-entry state transitions.
+- Collision and damage event consistency.
+- Material response and structural connection failure.
+- Water entry/exit and buoyancy behavior where implemented.
+- Slow-motion consistency and replay state.
+- Cleanup of pooled effects, audio sources, and entity references.
+- Mobile touch controls and input release behavior where testable.
+
+Performance requirements:
+- Profile expensive update loops and rendering hotspots.
+- Avoid per-frame allocations in hot paths.
+- Pool frequent particles, debris, audio emitters, and transient effects.
+- Use instancing and LOD for repeated objects.
+- Reduce distant AI/physics update frequency without losing important world state.
+- Avoid excessive draw calls, transparent overdraw, high-resolution shadows, and unbounded particles.
+- Keep physics stable under frame-rate drops.
+- Add a simple diagnostics/performance view for frame time, physics time, active entities, nearby detailed simulations, and memory-sensitive counts where available.
+- Do not promise a target FPS without measuring on the actual device.
+
+IMPLEMENTATION ORDER
+Use this order to reduce regression risk:
+1. Audit and establish the baseline.
+2. Define/consolidate shared simulation contracts, fixed-step update, event flow, material definitions, and telemetry.
+3. Fix the known vehicle spawn/controller and wheel-spin bugs.
+4. Connect and validate common vehicle foundations while preserving WARHAWK and motorcycle-specific behavior.
+5. Connect cameras, controls, audio, and bodyguard state transitions.
+6. Establish the shared impact/damage pipeline and implement the practical first vehicle-damage layer.
+7. Build THE WALL as a repeatable crash-test showcase.
+8. Connect structural destruction and persistent world consequences.
+9. Build the Waterfall/Aquatics Lab and scalable water interactions.
+10. Improve human skeleton, active-ragdoll foundations, and NPC reactions.
+11. Connect replay, engineering history, world feedback, and performance diagnostics.
+12. Integrate the regions into the connected world and validate transitions/streaming.
+
+Do not block all progress on a fully sophisticated future solver. Implement the strongest verified foundation at each step, keep the architecture extensible, and label the remaining work honestly. If time or context limits prevent completing the full scope, finish the current safe implementation group, leave the project in a runnable state, and provide an exact continuation checklist.
+
+FINAL ACCEPTANCE CHECKLIST
+Before declaring this milestone complete:
+- Existing project still builds, or any failure is precisely reported.
+- TypeScript/lint and relevant tests have been run; actual results are reported.
+- No known working feature was intentionally removed or downgraded.
+- WARHAWK behavior is preserved and regression-tested.
+- Empty vehicles remain stationary until controlled.
+- Bodyguard wheel rotation is correct and not randomly spinning.
+- Player/AI vehicle controllers have clear ownership and clean lifecycle transitions.
+- Cars, motorcycles, SUV, and WARHAWK use verified shared foundations with appropriate specialized physics.
+- Mobile controls remain usable and inputs cannot get stuck.
+- Shared event, material, collision, damage, audio, camera, AI, and telemetry pathways are connected where implemented.
+- World regions are part of one coherent connected world, with streaming/LOD appropriate to the current implementation.
+- Destruction, water, human physics, and replay features are labeled accurately by implementation maturity.
+- Performance has been measured where possible, with no invented device benchmarks.
+- Provide a concise final report with:
+  1. What was inspected.
+  2. What was changed and where.
+  3. Which systems are genuinely connected.
+  4. Bugs fixed.
+  5. Tests/build/runtime checks and exact results.
+  6. Known limitations and remaining work.
+  7. The best next subsystem to perfect.
+
+IMPORTANT FINAL DIRECTION
+This project is meant to become one impressive, coherent, interconnected simulation world. Build reusable engineering technology that benefits every district and every mode. Preserve the best parts, connect systems through clean shared interfaces, and prove improvements with repeatable tests. Do not chase a huge feature checklist at the expense of stability.
+
+BUILD → CONNECT → TEST → PERFECT.

@@ -333,17 +333,25 @@ export function createCarDamageOverlay(
   };
 }
 
+export interface WheelPivotRig {
+  steerPivot: THREE.Group;
+  spinPivot: THREE.Group;
+  tireMesh: THREE.Mesh;
+}
+
 export interface MarcusCarRig {
   root: THREE.Group;
   body: THREE.Group;
   wheels: THREE.Mesh[];
+  wheelPivots: WheelPivotRig[];
   brakeLights: THREE.Mesh;
   damageOverlay: PersistentCarDamageOverlay;
 }
 
 /**
- * Independent 3D muscle-coupe rig for Marcus's crimson GT with steering/spinning wheels,
- * glowing brake lights, suspension body roll/pitch, and persistent physical damage overlay!
+ * Independent 3D muscle-coupe rig for Marcus's crimson GT with Warhawk-grade
+ * 2-node wheel pivots (steerPivot Y -> spinPivot Z -> tireMesh), glowing brake lights,
+ * suspension body roll/pitch, and persistent physical damage overlay!
  */
 export function createMarcusCarRig(
   disposables: Array<{ dispose: () => void }>,
@@ -371,6 +379,8 @@ export function createMarcusCarRig(
   const trimMat = mkMat(0x181c22, 0.52, 0.45);
   const glassMat = mkMat(0x0f172a, 0.08, 0.3, { transparent: true, opacity: 0.78 });
   const tireMat = mkMat(0x121417, 0.9, 0.04);
+  const rimMat = mkMat(0xcbd5e1, 0.26, 0.85);
+  const hubMat = mkMat(0x0f172a, 0.42, 0.65);
 
   body.add(mkBox(4.45, 0.52, 1.92, paintMat, 0, 0.52, 0));
   body.add(mkBox(4.62, 0.14, 1.96, trimMat, 0, 0.28, 0)); // splitter & skirts
@@ -395,8 +405,11 @@ export function createMarcusCarRig(
   body.add(damageOverlay.group);
 
   const wheels: THREE.Mesh[] = [];
-  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 14);
-  disposables.push(wheelGeo);
+  const wheelPivots: WheelPivotRig[] = [];
+  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 16);
+  const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.275, 12);
+  const hubGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.295, 10);
+  disposables.push(wheelGeo, rimGeo, hubGeo);
   const wPos: Array<[number, number]> = [
     [1.36, -0.92],
     [1.36, 0.92],
@@ -404,28 +417,39 @@ export function createMarcusCarRig(
     [-1.36, 0.92],
   ];
   for (const [wx, wz] of wPos) {
-    const wm = new THREE.Mesh(wheelGeo, tireMat);
-    wm.rotation.x = Math.PI / 2;
-    wm.position.set(wx, 0.34, wz);
-    wm.castShadow = true;
-    root.add(wm);
-    wheels.push(wm);
+    const steerPivot = new THREE.Group();
+    steerPivot.position.set(wx, 0.34, wz);
+    const spinPivot = new THREE.Group();
+    steerPivot.add(spinPivot);
+
+    const tireMesh = new THREE.Mesh(wheelGeo, tireMat);
+    tireMesh.rotation.x = Math.PI / 2;
+    tireMesh.castShadow = true;
+    tireMesh.add(new THREE.Mesh(rimGeo, rimMat));
+    tireMesh.add(new THREE.Mesh(hubGeo, hubMat));
+    spinPivot.add(tireMesh);
+
+    root.add(steerPivot);
+    wheels.push(tireMesh);
+    wheelPivots.push({ steerPivot, spinPivot, tireMesh });
   }
 
-  return { root, body, wheels, brakeLights, damageOverlay };
+  return { root, body, wheels, wheelPivots, brakeLights, damageOverlay };
 }
 
 export interface InterceptorSuvRig {
   root: THREE.Group;
   body: THREE.Group;
   wheels: THREE.Mesh[];
+  wheelPivots: WheelPivotRig[];
   brakeLights: THREE.Mesh;
   lightBar: THREE.Mesh;
 }
 
 /**
  * Heavy armored tactical SUV rig for Kane (persistent AI bodyguard companion).
- * Matte gunmetal body, push bumper, roof light bar, smoked armored glass, wide tires.
+ * Matte gunmetal body, push bumper, roof light bar, smoked armored glass, wide tires,
+ * and Warhawk-grade 2-node wheel pivots (steerPivot Y -> spinPivot Z -> tireMesh).
  */
 export function createInterceptorSuvRig(
   disposables: Array<{ dispose: () => void }>,
@@ -469,6 +493,7 @@ export function createInterceptorSuvRig(
   body.add(brakeLights);
 
   const wheels: THREE.Mesh[] = [];
+  const wheelPivots: WheelPivotRig[] = [];
   const wheelGeo = new THREE.CylinderGeometry(0.43, 0.43, 0.34, 16);
   const rimGeo = new THREE.CylinderGeometry(0.27, 0.27, 0.355, 12);
   const hubGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.375, 10);
@@ -478,25 +503,31 @@ export function createInterceptorSuvRig(
   const spokeGeo = new THREE.BoxGeometry(0.055, 0.365, 0.48);
   disposables.push(wheelGeo, rimGeo, hubGeo, spokeGeo);
   for (const [wx, wz] of [[1.52, -1.04], [1.52, 1.04], [-1.52, -1.04], [-1.52, 1.04]]) {
-    const wm = new THREE.Mesh(wheelGeo, tireMat);
-    wm.rotation.x = Math.PI / 2;
-    wm.position.set(wx, 0.43, wz);
-    wm.castShadow = true;
+    const steerPivot = new THREE.Group();
+    steerPivot.position.set(wx, 0.43, wz);
+    const spinPivot = new THREE.Group();
+    steerPivot.add(spinPivot);
+
+    const tireMesh = new THREE.Mesh(wheelGeo, tireMat);
+    tireMesh.rotation.x = Math.PI / 2;
+    tireMesh.castShadow = true;
 
     const rim = new THREE.Mesh(rimGeo, rimMat);
-    wm.add(rim);
+    tireMesh.add(rim);
     const s1 = new THREE.Mesh(spokeGeo, spokeMat);
     const s2 = new THREE.Mesh(spokeGeo, spokeMat);
     s2.rotation.y = Math.PI / 2;
-    wm.add(s1, s2);
+    tireMesh.add(s1, s2);
     const hub = new THREE.Mesh(hubGeo, hubMat);
-    wm.add(hub);
+    tireMesh.add(hub);
 
-    root.add(wm);
-    wheels.push(wm);
+    spinPivot.add(tireMesh);
+    root.add(steerPivot);
+    wheels.push(tireMesh);
+    wheelPivots.push({ steerPivot, spinPivot, tireMesh });
   }
 
-  return { root, body, wheels, brakeLights, lightBar };
+  return { root, body, wheels, wheelPivots, brakeLights, lightBar };
 }
 
 /**

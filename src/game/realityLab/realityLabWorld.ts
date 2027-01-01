@@ -48,8 +48,19 @@ import {
 } from './bodyguardCore';
 import {
   computeUniversalVehicleCamera,
+  SHARED_VEHICLE_SPECS,
   SharedVehicleClass,
 } from './vehicleDynamics';
+import {
+  advanceFixedStepClock,
+  createFixedStepClock,
+  EngineeringHistoryLog,
+  resetFixedStepClock,
+  SimDiagnosticsSnapshot,
+  SimulationEventBus,
+  triggerSlowMoPulse,
+  VehicleControllerRegistry,
+} from './simulationCore';
 import {
   createExperimentRecorder,
   ExperimentRecorder,
@@ -231,6 +242,7 @@ export interface RealityLabSnapshot {
   replayProgress: number;
   showDiagnostics: boolean;
   metrics: ExperimentRecorder['metrics'];
+  diagnostics: SimDiagnosticsSnapshot;
 }
 
 function makeLabelTexture(text: string, color: string): THREE.CanvasTexture {
@@ -923,10 +935,38 @@ const MAYA_STATIONS: Array<[number, number, string]> = [
   [26.0, -6, 'Station Delta'],
 ];
 
-function stepSimpleCarPhysics(car: SimpleCarState, inp: LabCarInput, dt: number): void {
+function stepSimpleCarPhysics(car: SimpleCarState, inp: LabCarInput, dt: number): { hitWall: boolean; impactSpeed: number } {
   const safeDt = Math.min(0.05, Math.max(0.001, dt));
   const terr = sampleFacilityTerrain(car.x, car.z);
   const dmg = car.damage;
+  const radius = Math.max(0.2, car.wheelRadius || 0.34);
+
+  // Explicit parked hold state: unoccupied cars never drift, reverse, or spin wheels!
+  if (car.parked && inp.throttle <= 0.001 && inp.brake <= 0.001 && Math.abs(inp.steer) <= 0.001) {
+    car.braking = false;
+    car.steerAngle *= Math.pow(0.08, safeDt);
+    car.vx *= Math.pow(0.05, safeDt);
+    car.vz *= Math.pow(0.05, safeDt);
+    if (Math.hypot(car.vx, car.vz) < 0.05) {
+      car.vx = 0;
+      car.vz = 0;
+      car.speed = 0;
+      car.speedAbs = 0;
+    } else {
+      const cH = Math.cos(car.heading);
+      const sH = Math.sin(car.heading);
+      car.speed = car.vx * cH + car.vz * sH;
+      car.speedAbs = Math.hypot(car.vx, car.vz);
+      car.x += car.vx * safeDt;
+      car.z += car.vz * safeDt;
+      car.wheelSpin += (car.speed / radius) * safeDt;
+    }
+    car.y = sampleFacilityTerrain(car.x, car.z).y;
+    car.roll *= Math.pow(0.1, safeDt);
+    car.pitch *= Math.pow(0.1, safeDt);
+    return { hitWall: false, impactSpeed: 0 };
+  }
+
   const grip = Math.max(0.32, terr.spec.grip * dmg.gripMultiplier);
   const cosH = Math.cos(car.heading);
   const sinH = Math.sin(car.heading);
@@ -944,7 +984,13 @@ function stepSimpleCarPhysics(car: SimpleCarState, inp: LabCarInput, dt: number)
   }
   car.braking = inp.brake > 0.1 || Boolean(inp.handbrake);
   if (inp.brake > 0.01) {
-    longAccel -= fwd > 0.5 ? inp.brake * 22 * grip : inp.brake * 8.5 * grip;
+    if (fwd > 0.35) {
+      longAccel -= inp.brake * 22 * grip;
+    } else if (!car.parked) {
+      longAccel -= inp.brake * 8.5 * grip;
+    } else {
+      fwd = 0;
+    }
   }
   if (inp.handbrake) {
     fwd *= Math.pow(0.28, safeDt);
@@ -970,8 +1016,12 @@ function stepSimpleCarPhysics(car: SimpleCarState, inp: LabCarInput, dt: number)
 
   car.x += car.vx * safeDt;
   car.z += car.vz * safeDt;
+  let hitWall = false;
+  let impactSpeed = 0;
   const cl = clampToFacilityBounds(car.x, car.z, 2.5);
   if (cl.hitWall) {
+    hitWall = true;
+    impactSpeed = car.speedAbs;
     car.x = cl.x;
     car.z = cl.z;
     if (car.speedAbs > 3.2) {
@@ -982,11 +1032,14 @@ function stepSimpleCarPhysics(car: SimpleCarState, inp: LabCarInput, dt: number)
   }
 
   car.y = sampleFacilityTerrain(car.x, car.z).y;
-  car.wheelSpin += (fwd / 0.34) * safeDt;
+  if (Math.abs(fwd) > 0.02) {
+    car.wheelSpin += (fwd / radius) * safeDt;
+  }
   const tgtRoll = -car.steerAngle * Math.min(1, car.speedAbs / 18) * 0.08;
   const tgtPitch = Math.max(-0.07, Math.min(0.07, longAccel * 0.004));
   car.roll += (tgtRoll - car.roll) * Math.min(1, safeDt * 10);
   car.pitch += (tgtPitch - car.pitch) * Math.min(1, safeDt * 10);
+  return { hitWall, impactSpeed };
 }
 
 export function createRealityLabSystem(): RealityLabSystem {
@@ -1013,8 +1066,19 @@ export function createRealityLabSystem(): RealityLabSystem {
     FLEET_SPAWNS.warhawk.spawnZ,
     FLEET_SPAWNS.warhawk.spawnHeading,
   );
+  const simClock = createFixedStepClock();
+  const eventBus = new SimulationEventBus();
+  const controllerReg = new VehicleControllerRegistry();
+  for (const vid of ['car-cam', 'bike-cam', 'car-marcus', 'bike-marcus', 'warhawk', 'car-kane'] as const) {
+    controllerReg.register(vid);
+  }
+  const crashHistory = new EngineeringHistoryLog();
+  let lastPlayerInWater = false;
+  let lastBodyguardState: BodyguardAiState = bodyguardRt.aiState;
+  let wallCooldown = 0;
+
   const recorder = createExperimentRecorder();
-  const experimentLog: string[] = ['Connected World online: 5 regions, 6 vehicles, Kane escort ready'];
+  const experimentLog: string[] = ['Connected World online: 5 regions, 6 vehicles, THE WALL & Aquatics Lab ready'];
 
   const pushLog = (msg: string) => {
     const clean = msg.trim();
@@ -1439,6 +1503,95 @@ export function createRealityLabSystem(): RealityLabSystem {
   waterMesh.position.set(wCx, WATER_BASIN.surfaceY, wCz);
   group.add(waterMesh);
   disposables.push(waterGeo);
+
+  // Aquatics Lab Elevated Waterfall Spillway & Animated Curtain feeding WATER_BASIN
+  const wfX = WATER_BASIN.minX - 0.6;
+  const wfZ = wCz;
+  addBox(3.6, 6.6, 8.8, wfX - 2.2, 3.3, wfZ, mkMat(0x475569, 0.85, 0.18)); // concrete spillway tower
+  addBox(3.2, 0.36, 7.6, wfX - 0.4, 6.25, wfZ, steelMat); // chute lip
+  addBox(0.32, 1.1, 0.32, wfX + 0.9, 6.8, wfZ - 3.6, steelMat);
+  addBox(0.32, 1.1, 0.32, wfX + 0.9, 6.8, wfZ + 3.6, steelMat);
+  const wfTexCanvas = document.createElement('canvas');
+  wfTexCanvas.width = 64;
+  wfTexCanvas.height = 128;
+  const wfCtx = wfTexCanvas.getContext('2d');
+  if (wfCtx) {
+    const grad = wfCtx.createLinearGradient(0, 0, 64, 0);
+    grad.addColorStop(0, '#bae6fd');
+    grad.addColorStop(0.5, '#38bdf8');
+    grad.addColorStop(1, '#e0f2fe');
+    wfCtx.fillStyle = grad;
+    wfCtx.fillRect(0, 0, 64, 128);
+    wfCtx.fillStyle = 'rgba(255,255,255,0.45)';
+    for (let i = 0; i < 18; i++) {
+      wfCtx.fillRect((i * 11) % 60, (i * 19) % 118, 4, 22);
+    }
+  }
+  const waterfallTex = new THREE.CanvasTexture(wfTexCanvas);
+  waterfallTex.wrapS = THREE.RepeatWrapping;
+  waterfallTex.wrapT = THREE.RepeatWrapping;
+  disposables.push(waterfallTex);
+  const wfGeo = new THREE.PlaneGeometry(6.8, 6.1, 4, 6);
+  const wfMat = mkMat(0xe0f2fe, 0.12, 0.1, {
+    map: waterfallTex,
+    transparent: true,
+    opacity: 0.82,
+    side: THREE.DoubleSide,
+    emissive: 0x0c4a6e,
+    emissiveIntensity: 0.35,
+  });
+  const waterfallMesh = new THREE.Mesh(wfGeo, wfMat);
+  waterfallMesh.rotation.y = Math.PI / 2;
+  waterfallMesh.position.set(wfX + 1.05, 3.25, wfZ);
+  group.add(waterfallMesh);
+  disposables.push(wfGeo);
+  const foamGeo = new THREE.PlaneGeometry(4.2, 7.6);
+  const foamMesh = new THREE.Mesh(
+    foamGeo,
+    mkMat(0xf0f9ff, 0.4, 0.05, { transparent: true, opacity: 0.62, emissive: 0x38bdf8, emissiveIntensity: 0.2 }),
+  );
+  foamMesh.rotation.x = -Math.PI / 2;
+  foamMesh.position.set(wfX + 2.5, WATER_BASIN.surfaceY + 0.03, wfZ);
+  group.add(foamMesh);
+  disposables.push(foamGeo);
+  const wfSpr = new THREE.Sprite(
+    (() => {
+      const m = new THREE.SpriteMaterial({ map: makeLabelTexture('AQUATICS LAB · WATERFALL', '#38bdf8'), transparent: true });
+      disposables.push(m);
+      return m;
+    })(),
+  );
+  wfSpr.scale.set(8.6, 1.8, 1);
+  wfSpr.position.set(wfX - 1.2, 8.2, wfZ);
+  group.add(wfSpr);
+
+  // THE WALL — Dedicated 76m Drag Strip & Reinforced Solid Steel Crash Barrier (North-East apron, clear of gates)
+  const WALL_STRIP = { minX: 18, maxX: 94, centerZ: -73.5, halfWidth: 5.5, wallX: 94.0 };
+  addBox(WALL_STRIP.maxX - WALL_STRIP.minX, 0.05, WALL_STRIP.halfWidth * 2, (WALL_STRIP.minX + WALL_STRIP.maxX) * 0.5, 0.02, WALL_STRIP.centerZ, mkMat(0x1f252e, 0.72, 0.1));
+  addBox(WALL_STRIP.maxX - WALL_STRIP.minX, 0.06, 0.35, (WALL_STRIP.minX + WALL_STRIP.maxX) * 0.5, 0.03, WALL_STRIP.centerZ - WALL_STRIP.halfWidth, mkMat(0xfacc15, 0.5, 0.1));
+  addBox(WALL_STRIP.maxX - WALL_STRIP.minX, 0.06, 0.35, (WALL_STRIP.minX + WALL_STRIP.maxX) * 0.5, 0.03, WALL_STRIP.centerZ + WALL_STRIP.halfWidth, mkMat(0xfacc15, 0.5, 0.1));
+  // Heavy anchored steel crash wall + concrete thrust buttresses
+  addBox(1.8, 4.4, WALL_STRIP.halfWidth * 2 + 1.2, WALL_STRIP.wallX + 0.9, 2.2, WALL_STRIP.centerZ, mkMat(0x334155, 0.45, 0.8));
+  addBox(0.28, 3.2, WALL_STRIP.halfWidth * 2, WALL_STRIP.wallX - 0.04, 1.65, WALL_STRIP.centerZ, mkMat(0xf59e0b, 0.52, 0.25));
+  for (let bz = WALL_STRIP.centerZ - 4.2; bz <= WALL_STRIP.centerZ + 4.2; bz += 4.2) {
+    addBox(3.4, 2.8, 1.1, WALL_STRIP.wallX + 3.2, 1.4, bz, mkMat(0x64748b, 0.88, 0.12));
+  }
+  const wallLblMat = new THREE.SpriteMaterial({ map: makeLabelTexture('THE WALL · CRASH TEST', '#facc15'), transparent: true });
+  disposables.push(wallLblMat);
+  const wallLbl = new THREE.Sprite(wallLblMat);
+  wallLbl.scale.set(9.2, 1.9, 1);
+  wallLbl.position.set(WALL_STRIP.wallX, 6.2, WALL_STRIP.centerZ);
+  group.add(wallLbl);
+  for (const [mx, lbl] of [[34, '60m'], [54, '40m'], [74, '20m']] as Array<[number, string]>) {
+    const mTex = makeLabelTexture(lbl, '#e2e8f0');
+    disposables.push(mTex);
+    const mMat = new THREE.SpriteMaterial({ map: mTex, transparent: true });
+    disposables.push(mMat);
+    const ms = new THREE.Sprite(mMat);
+    ms.scale.set(3.2, 0.85, 1);
+    ms.position.set(mx, 2.4, WALL_STRIP.centerZ - WALL_STRIP.halfWidth - 0.8);
+    group.add(ms);
+  }
 
   // Switch Pedestals
   const switchMeshes = new Map<string, THREE.Mesh>();
@@ -1889,6 +2042,9 @@ export function createRealityLabSystem(): RealityLabSystem {
           npc.inVehicle = true;
           npc.occupiedVehicleId = 'car-marcus';
           npc.vehicleSeat = 'driver';
+          car.controller = 'ai';
+          car.parked = false;
+          controllerReg.assign('car-marcus', 'ai', npc.id);
         }
         const loop: Array<[number, number]> = [
           [20, -14],
@@ -1920,6 +2076,9 @@ export function createRealityLabSystem(): RealityLabSystem {
           npc.inVehicle = true;
           npc.occupiedVehicleId = 'bike-marcus';
           npc.vehicleSeat = 'driver';
+          bike.controller = 'ai';
+          bike.parked = false;
+          controllerReg.assign('bike-marcus', 'ai', npc.id);
         }
         const offroadLoop: Array<[number, number]> = [
           [38, 22],
@@ -2184,6 +2343,16 @@ export function createRealityLabSystem(): RealityLabSystem {
     turretFiringHeld = false;
     trackDecals.clear();
     brassCasings.clear();
+    controllerReg.releaseAll();
+    bikePendingShift = 0;
+    bikeRiderWeight = 0;
+    resetFixedStepClock(simClock);
+    eventBus.publish({
+      type: 'repair',
+      participantA: 'fleet',
+      detail: 'All 6 vehicles reset & parked',
+      time: simClock.simTime,
+    }, 0.05);
     if (activeVehicleId) {
       activeVehicleId = null;
       const cam = getCam();
@@ -2312,10 +2481,20 @@ export function createRealityLabSystem(): RealityLabSystem {
         return;
       }
 
-      const dt = Math.min(0.05, Math.max(0.001, rawDt)) * recorder.speedScale;
+      // Advance shared fixed-step physics clock with coherent slow-motion timeScale (drives Warhawk + all vehicles!)
+      const tStepStart = typeof performance !== 'undefined' ? performance.now() : 0;
+      simClock.timeScale = simClock.slowMoTimer > 0 ? simClock.timeScale : recorder.speedScale;
+      const substeps = advanceFixedStepClock(simClock, rawDt);
+      const dt = substeps > 0 ? simClock.fixedDt * substeps : Math.min(0.05, Math.max(0.001, rawDt)) * simClock.timeScale;
+      wallCooldown = Math.max(0, wallCooldown - rawDt);
       const cam = getCam();
 
       // Step Warhawk Dune Buggy (driving, gunner turret aiming/firing, or parked!)
+      if (activeVehicleId === 'warhawk') {
+        controllerReg.assign('warhawk', 'player', cam.id);
+      } else {
+        controllerReg.release('warhawk');
+      }
       const whInp: WarhawkInput = activeVehicleId === 'warhawk'
         ? {
             throttle: inWarhawkGunnerSeat ? 0 : (warhawkInput?.throttle ?? 0),
@@ -2338,44 +2517,193 @@ export function createRealityLabSystem(): RealityLabSystem {
         particles.spawn(warhawk.x, warhawk.y + 0.15, warhawk.z, 0, 1.4, 0, 0xd6b77f, 0.35, 0.72, 4, 0.9);
       }
 
-      // Step dirt bikes, Marcus's GT & Kane's Interceptor SUV
+      // Animate Aquatics Lab waterfall cascade texture & mist spray
+      waterfallTex.offset.y -= rawDt * 1.45 * simClock.timeScale;
+      if (Math.random() < 0.35 * simClock.timeScale) {
+        particles.spawn(
+          WATER_BASIN.minX + 1.2 + Math.random() * 1.6,
+          WATER_BASIN.surfaceY + 0.15,
+          (WATER_BASIN.minZ + WATER_BASIN.maxZ) * 0.5 + (Math.random() - 0.5) * 6.4,
+          0.8 + Math.random() * 0.8,
+          1.4 + Math.random() * 1.6,
+          (Math.random() - 0.5) * 1.2,
+          0xe0f2fe,
+          0.26,
+          0.55,
+          3.8,
+          0.65,
+        );
+      }
+
+      // Step dirt bikes, Marcus's GT & Kane's Interceptor SUV with strict parked/owner isolation
       const mergedBikeInput: DirtBikeInput = {
         ...bikeInput,
         riderWeight: bikeInput.riderWeight ?? bikeRiderWeight,
         manualShift: bikeInput.manualShift ?? bikePendingShift,
+        parked: false,
       };
       bikePendingShift = 0;
 
       if (activeVehicleId === 'bike-cam') {
+        fleet.camBike.parked = false;
+        fleet.camBike.controller = 'player';
+        controllerReg.assign('bike-cam', 'player', 'cam');
         const ev = stepDirtBikePhysics(fleet.camBike, mergedBikeInput, dt);
         if (ev.landedHard) onImpactSound?.(0.32);
         if (ev.tippedOver) onImpactSound?.(0.45);
       } else {
-        stepDirtBikePhysics(fleet.camBike, { throttle: 0, brake: 0.35, steer: 0, lean: 0 }, dt);
+        fleet.camBike.parked = true;
+        fleet.camBike.controller = 'none';
+        controllerReg.release('bike-cam');
+        stepDirtBikePhysics(fleet.camBike, { throttle: 0, brake: 0, steer: 0, lean: 0, parked: true }, dt);
       }
 
       if (activeVehicleId === 'bike-marcus') {
+        fleet.marcusBike.parked = false;
+        fleet.marcusBike.controller = 'player';
+        controllerReg.assign('bike-marcus', 'player', 'cam');
         const ev = stepDirtBikePhysics(fleet.marcusBike, mergedBikeInput, dt);
         if (ev.landedHard) onImpactSound?.(0.32);
         if (ev.tippedOver) onImpactSound?.(0.45);
       } else {
         const marcus = getMarcus();
         if (!marcus || marcus.occupiedVehicleId !== 'bike-marcus') {
-          stepDirtBikePhysics(fleet.marcusBike, { throttle: 0, brake: 0.35, steer: 0, lean: 0 }, dt);
+          fleet.marcusBike.parked = true;
+          fleet.marcusBike.controller = 'none';
+          controllerReg.release('bike-marcus');
+          stepDirtBikePhysics(fleet.marcusBike, { throttle: 0, brake: 0, steer: 0, lean: 0, parked: true }, dt);
         }
       }
 
       if (activeVehicleId === 'car-marcus' && carInput) {
+        fleet.marcusCar.parked = false;
+        fleet.marcusCar.controller = 'player';
+        controllerReg.assign('car-marcus', 'player', 'cam');
         stepSimpleCarPhysics(fleet.marcusCar, carInput, dt);
       } else {
         const marcus = getMarcus();
         if (!marcus || marcus.occupiedVehicleId !== 'car-marcus') {
-          stepSimpleCarPhysics(fleet.marcusCar, { throttle: 0, brake: 0.35, steer: 0 }, dt);
+          fleet.marcusCar.parked = true;
+          fleet.marcusCar.controller = 'none';
+          controllerReg.release('car-marcus');
+          stepSimpleCarPhysics(fleet.marcusCar, { throttle: 0, brake: 0, steer: 0 }, dt);
         }
       }
 
       if (activeVehicleId === 'car-kane' && carInput) {
+        kaneSuv.parked = false;
+        kaneSuv.controller = 'player';
+        controllerReg.assign('car-kane', 'player', 'cam');
         stepSimpleCarPhysics(kaneSuv as unknown as SimpleCarState, carInput, dt);
+      }
+
+      // THE WALL reinforced steel crash-barrier collision + auto slow-mo & Engineering History record
+      if (activeVehicleId) {
+        const vc = getVehicleCenter(activeVehicleId, vehicle);
+        const speedNow = activeVehicleId === 'warhawk'
+          ? warhawk.speedAbs
+          : activeVehicleId === 'car-cam'
+            ? vehicle.speedAbs
+            : activeVehicleId === 'car-marcus'
+              ? fleet.marcusCar.speedAbs
+              : activeVehicleId === 'car-kane'
+                ? kaneSuv.speedAbs
+                : activeVehicleId === 'bike-cam'
+                  ? fleet.camBike.speedAbs
+                  : fleet.marcusBike.speedAbs;
+        const hitWallZone =
+          vc.x >= WALL_STRIP.wallX - 2.3 &&
+          vc.x <= WALL_STRIP.wallX + 2.6 &&
+          Math.abs(vc.z - WALL_STRIP.centerZ) <= WALL_STRIP.halfWidth + 0.8;
+        if (hitWallZone && speedNow > 3.5 && wallCooldown <= 0) {
+          wallCooldown = 1.6;
+          const cls: SharedVehicleClass = FLEET_SPAWNS[activeVehicleId].kind;
+          const massKg = SHARED_VEHICLE_SPECS[cls].massKg;
+          const energyKj = Math.round((0.5 * massKg * speedNow * speedNow) / 1000);
+          const impactForce = Math.min(1.0, speedNow / 34);
+          if (activeVehicleId === 'car-cam') {
+            applyVehicleZoneDamage(vehicleDamage, vehicle.heading, 1, 0, speedNow * 1.15);
+            vehicle.vx *= -0.22;
+            vehicle.vz *= -0.22;
+            vehicle.x = WALL_STRIP.wallX - 2.5;
+          } else if (activeVehicleId === 'car-marcus') {
+            applyVehicleZoneDamage(fleet.marcusCar.damage, fleet.marcusCar.heading, 1, 0, speedNow * 1.15);
+            fleet.marcusCar.vx *= -0.22;
+            fleet.marcusCar.vz *= -0.22;
+            fleet.marcusCar.x = WALL_STRIP.wallX - 2.5;
+          } else if (activeVehicleId === 'car-kane') {
+            applyVehicleZoneDamage(kaneSuv.damage, kaneSuv.heading, 1, 0, speedNow * 1.0);
+            kaneSuv.vx *= -0.2;
+            kaneSuv.vz *= -0.2;
+            kaneSuv.x = WALL_STRIP.wallX - 2.6;
+          } else if (activeVehicleId === 'warhawk') {
+            warhawk.damagePct = Math.min(100, warhawk.damagePct + speedNow * 0.9);
+            warhawk.vx *= -0.24;
+            warhawk.vz *= -0.24;
+            warhawk.x = WALL_STRIP.wallX - 2.7;
+          } else {
+            const bk = activeVehicleId === 'bike-marcus' ? fleet.marcusBike : fleet.camBike;
+            bk.vx *= -0.25;
+            bk.vz *= -0.25;
+            bk.x = WALL_STRIP.wallX - 2.1;
+          }
+          const dmgPct = activeVehicleId === 'warhawk'
+            ? Math.round(warhawk.damagePct)
+            : activeVehicleId === 'car-cam'
+              ? vehicleDamage.totalDamagePct
+              : activeVehicleId === 'car-marcus'
+                ? fleet.marcusCar.damage.totalDamagePct
+                : activeVehicleId === 'car-kane'
+                  ? kaneSuv.damage.totalDamagePct
+                  : 0;
+          crashHistory.record({
+            facility: 'THE WALL',
+            vehicleId: activeVehicleId,
+            vehicleLabel: FLEET_SPAWNS[activeVehicleId].label,
+            speedKmh: Math.round(speedNow * 3.6),
+            massKg,
+            impactEnergyKj: energyKj,
+            damagePct: dmgPct,
+            timeSec: Number(simClock.simTime.toFixed(1)),
+          });
+          eventBus.publish({
+            type: 'impact',
+            participantA: activeVehicleId,
+            participantB: 'THE WALL',
+            contactX: WALL_STRIP.wallX,
+            contactY: 1.0,
+            contactZ: vc.z,
+            normalX: -1,
+            normalY: 0,
+            normalZ: 0,
+            relativeSpeed: speedNow,
+            impulseEstimate: Math.round(massKg * speedNow),
+            energyJoules: Math.round(0.5 * massKg * speedNow * speedNow),
+            materialA: 'steel',
+            materialB: 'steel',
+            time: simClock.simTime,
+          });
+          if (speedNow > 14) {
+            triggerSlowMoPulse(simClock, 0.28, 1.8);
+          }
+          for (let s = 0; s < 14; s++) {
+            particles.spawn(
+              WALL_STRIP.wallX - 0.3,
+              0.7 + Math.random() * 1.1,
+              vc.z + (Math.random() - 0.5) * 1.8,
+              -(2 + Math.random() * 5),
+              1.5 + Math.random() * 4,
+              (Math.random() - 0.5) * 5,
+              s % 2 === 0 ? 0xfacc15 : 0xf97316,
+              0.16,
+              0.25,
+              9.8,
+              0.65,
+            );
+          }
+          onImpactSound?.(impactForce);
+          pushLog(`THE WALL: ${FLEET_SPAWNS[activeVehicleId].label} @ ${Math.round(speedNow * 3.6)} km/h · ${energyKj} kJ`);
+        }
       }
 
       // Sync Cam locomotion or seated inside any of the 5 vehicles (incl. Warhawk gunner!)
@@ -2443,6 +2771,32 @@ export function createRealityLabSystem(): RealityLabSystem {
         },
         dt,
       );
+      if (bodyguardRt.aiState !== lastBodyguardState) {
+        lastBodyguardState = bodyguardRt.aiState;
+        eventBus.publish({
+          type: 'bodyguard_state',
+          participantA: 'kane',
+          detail: bodyguardRt.aiState,
+          time: simClock.simTime,
+        }, 0.05);
+      }
+      if (bodyguardRt.inSuv) {
+        controllerReg.assign('car-kane', 'ai', kane.id);
+      } else if (activeVehicleId !== 'car-kane') {
+        controllerReg.release('car-kane');
+      }
+      // Track player water entry/exit events via shared event bus
+      const pTerrNow = sampleFacilityTerrain(playerAnchor.x, playerAnchor.z);
+      if (pTerrNow.inWater !== lastPlayerInWater) {
+        lastPlayerInWater = pTerrNow.inWater;
+        eventBus.publish({
+          type: 'water_transition',
+          participantA: activeVehicleId ?? 'cam',
+          detail: pTerrNow.inWater ? 'Entered water' : 'Exited water',
+          value: pTerrNow.waterDepth,
+          time: simClock.simTime,
+        }, 0.15);
+      }
       if (!bodyguardRt.inSuv) {
         const kdx = bgOut.moveTargetX - kane.x;
         const kdz = bgOut.moveTargetZ - kane.z;
@@ -2453,6 +2807,9 @@ export function createRealityLabSystem(): RealityLabSystem {
         } else {
           stepCharacterPhysics(kane, { moveForward: 0, moveRight: 0, sprint: false, jump: false }, dt);
         }
+      }
+      if (typeof performance !== 'undefined') {
+        simClock.physicsStepMs = Number((performance.now() - tStepStart).toFixed(2));
       }
 
       // Keep carried objects anchored in hands
@@ -2755,10 +3112,11 @@ export function createRealityLabSystem(): RealityLabSystem {
       if (marcusCarRig.brakeLights.material instanceof THREE.MeshStandardMaterial) {
         marcusCarRig.brakeLights.material.emissiveIntensity = mc.braking ? 3.2 : 0.8;
       }
-      for (let i = 0; i < marcusCarRig.wheels.length; i++) {
-        const w = marcusCarRig.wheels[i];
-        w.rotation.z = -mc.wheelSpin;
-        if (i < 2) w.rotation.y = -mc.steerAngle;
+      // Warhawk-grade 2-node wheel pivot sync (steerPivot Y -> spinPivot Z -> tireMesh)
+      for (let i = 0; i < marcusCarRig.wheelPivots.length; i++) {
+        const wp = marcusCarRig.wheelPivots[i];
+        wp.steerPivot.rotation.y = i < 2 ? -mc.steerAngle : 0;
+        wp.spinPivot.rotation.z = -mc.wheelSpin;
       }
 
       // Sync Kane's armored Interceptor SUV + Kane bodyguard character rig
@@ -2773,10 +3131,10 @@ export function createRealityLabSystem(): RealityLabSystem {
         kaneSuvRig.lightBar.material.emissive.setHex(alertMode ? 0xef4444 : 0x0ea5e9);
         kaneSuvRig.lightBar.material.emissiveIntensity = alertMode ? 2.4 : lightingPreset === 'night' ? 1.8 : 1.0;
       }
-      for (let i = 0; i < kaneSuvRig.wheels.length; i++) {
-        const w = kaneSuvRig.wheels[i];
-        w.rotation.z = -kaneSuv.wheelSpin;
-        if (i < 2) w.rotation.y = -kaneSuv.steerAngle;
+      for (let i = 0; i < kaneSuvRig.wheelPivots.length; i++) {
+        const wp = kaneSuvRig.wheelPivots[i];
+        wp.steerPivot.rotation.y = i < 2 ? -kaneSuv.steerAngle : 0;
+        wp.spinPivot.rotation.z = -kaneSuv.wheelSpin;
       }
       const kaneAnchor = bodyguardRt.inSuv ? getSuvSeatWorld(kaneSuv, 'driver') : null;
       kaneRig.update(kane, elapsedTime, kaneAnchor);
@@ -2952,6 +3310,14 @@ export function createRealityLabSystem(): RealityLabSystem {
           inWarhawkGunnerSeat = false;
           turretFiringHeld = false;
         }
+        controllerReg.release(exitedId);
+        if (exitedId === 'bike-cam') { fleet.camBike.parked = true; fleet.camBike.controller = 'none'; }
+        if (exitedId === 'bike-marcus') { fleet.marcusBike.parked = true; fleet.marcusBike.controller = 'none'; }
+        if (exitedId === 'car-marcus') { fleet.marcusCar.parked = true; fleet.marcusCar.controller = 'none'; }
+        if (exitedId === 'car-kane') { kaneSuv.parked = true; kaneSuv.controller = 'none'; }
+        bikePendingShift = 0;
+        bikeRiderWeight = 0;
+        eventBus.publish({ type: 'vehicle_state', participantA: exitedId, detail: 'Cam exited', time: simClock.simTime }, 0.05);
         activeVehicleId = null;
         cam.inVehicle = false;
         cam.occupiedVehicleId = null;
@@ -2978,12 +3344,14 @@ export function createRealityLabSystem(): RealityLabSystem {
         return 'Dropped object';
       }
       if (!nearestPrompt) return null;
-      if (nearestPrompt.kind === 'vehicle') {
+      if (nearestPrompt.kind === 'vehicle' || (nearestPrompt.kind as string) === 'suv') {
         const targetId = (nearestPrompt.id === 'vx01' ? 'car-cam' : nearestPrompt.id === 'bike-player' ? 'bike-cam' : nearestPrompt.id) as FleetVehicleId;
         weaponFiringHeld = false;
         cam.aiming = false;
         vehicleLookYaw = 0;
         vehicleLookPitch = 0;
+        bikePendingShift = 0;
+        bikeRiderWeight = 0;
         if (targetId === 'warhawk') {
           warhawk.seats.driver = cam.id;
           warhawk.seats.gunner = null;
@@ -3000,6 +3368,8 @@ export function createRealityLabSystem(): RealityLabSystem {
           marcus.z = vc.z - Math.cos(vc.heading) * 2.2;
           marcus.y = sampleFacilityTerrain(marcus.x, marcus.z).y;
         }
+        controllerReg.assign(targetId, 'player', cam.id);
+        eventBus.publish({ type: 'vehicle_state', participantA: targetId, detail: 'Cam entered', time: simClock.simTime }, 0.05);
         activeVehicleId = targetId;
         pushLog(`Cam entered ${FLEET_SPAWNS[targetId].label}`);
         return `${FLEET_SPAWNS[targetId].kind === 'dirtbike' ? 'Riding' : 'Driving'} ${FLEET_SPAWNS[targetId].label}`;
@@ -3172,6 +3542,12 @@ export function createRealityLabSystem(): RealityLabSystem {
       resetProps();
       resetVehicles(vehicle);
       resetExperimentRecorder(recorder);
+      resetFixedStepClock(simClock);
+      controllerReg.releaseAll();
+      eventBus.clear();
+      crashHistory.clear();
+      bikePendingShift = 0;
+      bikeRiderWeight = 0;
       activeVehicleId = null;
       inWarhawkGunnerSeat = false;
       turretFiringHeld = false;
@@ -3291,6 +3667,27 @@ export function createRealityLabSystem(): RealityLabSystem {
         replayProgress: endT > 0 ? Math.min(1, recorder.replayTime / endT) : 0,
         showDiagnostics: recorder.showDiagnostics,
         metrics: { ...recorder.metrics },
+        diagnostics: {
+          simTime: Number(simClock.simTime.toFixed(1)),
+          timeScale: Number(simClock.timeScale.toFixed(2)),
+          substepsLastTick: simClock.substepsLastTick,
+          physicsStepMs: simClock.physicsStepMs,
+          totalEvents: eventBus.getTotalCount(),
+          recentEventLabels: eventBus.getRecent(5).map((ev) =>
+            ev.type === 'impact'
+              ? `IMPACT ${ev.participantA}→${ev.participantB} ${Math.round(ev.energyJoules / 1000)}kJ`
+              : `${ev.type.toUpperCase()} ${ev.participantA}: ${ev.detail}`,
+          ),
+          vehicleRows: [
+            { id: 'warhawk', label: 'Warhawk', owner: controllerReg.get('warhawk').owner, parked: controllerReg.get('warhawk').parked, speedKmh: Math.round(warhawk.speedAbs * 3.6), wheelSpinRad: Number(warhawk.wheelSpin.toFixed(1)), wheelRadiusM: 0.5 },
+            { id: 'car-cam', label: "Cam's VX-01", owner: controllerReg.get('car-cam').owner, parked: controllerReg.get('car-cam').parked, speedKmh: Math.round(vehicle.speedAbs * 3.6), wheelSpinRad: 0, wheelRadiusM: 0.34 },
+            { id: 'bike-cam', label: "Cam's Bike", owner: controllerReg.get('bike-cam').owner, parked: fleet.camBike.parked, speedKmh: Math.round(fleet.camBike.speedAbs * 3.6), wheelSpinRad: Number(fleet.camBike.wheelSpin.toFixed(1)), wheelRadiusM: 0.33 },
+            { id: 'car-marcus', label: "Marcus's GT", owner: controllerReg.get('car-marcus').owner, parked: fleet.marcusCar.parked, speedKmh: Math.round(fleet.marcusCar.speedAbs * 3.6), wheelSpinRad: Number(fleet.marcusCar.wheelSpin.toFixed(1)), wheelRadiusM: fleet.marcusCar.wheelRadius },
+            { id: 'bike-marcus', label: "Marcus's Bike", owner: controllerReg.get('bike-marcus').owner, parked: fleet.marcusBike.parked, speedKmh: Math.round(fleet.marcusBike.speedAbs * 3.6), wheelSpinRad: Number(fleet.marcusBike.wheelSpin.toFixed(1)), wheelRadiusM: 0.33 },
+            { id: 'car-kane', label: "Kane's SUV", owner: controllerReg.get('car-kane').owner, parked: kaneSuv.parked, speedKmh: Math.round(kaneSuv.speedAbs * 3.6), wheelSpinRad: Number(kaneSuv.wheelSpin.toFixed(1)), wheelRadiusM: kaneSuv.wheelRadius },
+          ],
+          crashHistory: crashHistory.list(5),
+        },
       };
     },
 
